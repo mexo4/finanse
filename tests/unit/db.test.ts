@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { db } from '../../src/db/db'
-import { deleteAccount, deleteRecord, liveTransactions, saveRecord, saveTransaction, ValidationError } from '../../src/db/repo'
+import { deleteAccount, deleteCategory, deleteRecord, liveTransactions, saveRecord, saveTransaction, ValidationError } from '../../src/db/repo'
+import Dexie from 'dexie'
+import { FinanceDB } from '../../src/db/db'
 import { ensureSeed } from '../../src/db/seed'
 import { processRecurring } from '../../src/db/recurringRunner'
 import { clearLocalDevice, exportAll, importBackup, parseBackup, wipeAllData } from '../../src/db/backup'
@@ -86,6 +88,73 @@ describe('trwały zapis w IndexedDB', () => {
     // Usunięcie wygenerowanej transakcji nie powoduje jej ponownego utworzenia
     await deleteRecord('transactions', txs[0].id)
     expect(await processRecurring('2026-12-13')).toBe(0)
+  })
+})
+
+describe('szablony i reguły w bazie', () => {
+  beforeEach(reset)
+
+  const tplDraft = {
+    name: 'Bus', type: 'expense' as const, amount: 800, accountId: null, toAccountId: null, categoryId: 'cat_exp_transport',
+    title: '', note: '', tags: [], sortOrder: 0,
+  }
+
+  it('aktualizacja bazy z wersji 1 zachowuje dane i dodaje nowe tabele', async () => {
+    const name = 'finanse-upgrade-test'
+    const old = new Dexie(name)
+    old.version(1).stores({
+      accounts: 'id, dirty', categories: 'id, kind, parentId, dirty',
+      transactions: 'id, date, accountId, toAccountId, categoryId, type, recurringId, dirty',
+      recurring: 'id, dirty', budgets: 'id, month, categoryId, dirty', settings: 'id, dirty', meta: 'key', backups: '++id, createdAt',
+    })
+    await old.table('transactions').put({ id: 'stary', amount: 123, deleted: 0 })
+    old.close()
+    const fresh = new FinanceDB(name)
+    expect((await fresh.transactions.get('stary'))?.amount).toBe(123)
+    await fresh.templates.put({ ...tplDraft, id: 't1', createdAt: 1, updatedAt: 1, deleted: 0 })
+    expect(await fresh.templates.count()).toBe(1)
+    fresh.close()
+    await Dexie.delete(name)
+  })
+
+  it('usunięcie konta odłącza je od szablonów zamiast blokować', async () => {
+    const acc = await makeAccount('Do usunięcia')
+    const t = await saveRecord('templates', { ...tplDraft, accountId: acc.id })
+    await deleteAccount(acc.id)
+    expect((await db.templates.get(t.id))!.accountId).toBeNull()
+  })
+
+  it('kategoria używana przez szablon nie może zostać usunięta; reguły usuwane razem z kategorią', async () => {
+    const cat = await saveRecord('categories', { name: 'Nowa', kind: 'expense', icon: 'tag', color: '#338ced', parentId: null, archived: false, sortOrder: 99 })
+    const t = await saveRecord('templates', { ...tplDraft, categoryId: cat.id })
+    await expect(deleteCategory(cat.id)).rejects.toBeInstanceOf(ValidationError)
+    await deleteRecord('templates', t.id)
+    const r = await saveRecord('rules', { pattern: 'xyz', match: 'contains', kind: 'expense', categoryId: cat.id, tags: [], enabled: true, sortOrder: 0 })
+    await deleteCategory(cat.id)
+    expect((await db.rules.get(r.id))!.deleted).toBe(1)
+  })
+
+  it('szablony i reguły są w eksporcie i wracają po imporcie', async () => {
+    await saveRecord('templates', tplDraft)
+    await saveRecord('rules', { pattern: 'bus', match: 'contains', kind: 'expense', categoryId: 'cat_exp_transport', tags: [], enabled: true, sortOrder: 0 })
+    const file = await exportAll()
+    expect(file.data.templates).toHaveLength(1)
+    expect(file.data.rules).toHaveLength(1)
+    await wipeAllData()
+    expect((await db.templates.toArray()).filter((x) => x.deleted !== 1)).toHaveLength(0)
+    const preview = parseBackup(JSON.stringify(file))
+    expect(preview.ok).toBe(true)
+    await importBackup(preview.file!, 'replace')
+    expect((await db.templates.toArray()).filter((x) => x.deleted !== 1)).toHaveLength(1)
+    expect((await db.rules.toArray()).filter((x) => x.deleted !== 1)).toHaveLength(1)
+  })
+
+  it('stara kopia zapasowa (bez szablonów i reguł) nadal się importuje', () => {
+    const preview = parseBackup(JSON.stringify({
+      app: 'finanse-osobiste', version: 1, exportedAt: '', data: { accounts: [], categories: [], transactions: [], recurring: [], budgets: [], settings: [] },
+    }))
+    expect(preview.ok).toBe(true)
+    expect(preview.counts.templates).toBe(0)
   })
 })
 
@@ -225,6 +294,21 @@ describe('synchronizacja (symulowany serwer)', () => {
     expect((await db.accounts.get(acc.id))!.name).toBe('Z telefonu')
     expect((server.get(key)!.data as Account).name).toBe('Z telefonu')
     expect(getSyncState().lastConflicts).toBeGreaterThanOrEqual(1)
+  })
+
+  it('szablony i reguły synchronizują się między urządzeniami', async () => {
+    const { syncNow } = await import('../../src/sync/sync')
+    const t = await saveRecord('templates', {
+      name: 'Bus', type: 'expense', amount: 800, accountId: null, toAccountId: null, categoryId: 'cat_exp_transport', title: '', note: '', tags: [], sortOrder: 0,
+    })
+    const r = await saveRecord('rules', { pattern: 'bus', match: 'contains', kind: 'expense', categoryId: 'cat_exp_transport', tags: [], enabled: true, sortOrder: 0 })
+    await syncNow()
+    expect(server.get(`templates|${t.id}`)).toBeTruthy()
+    await clearLocalDevice()
+    await ensureSeed()
+    await syncNow()
+    expect((await db.templates.get(t.id))?.name).toBe('Bus')
+    expect((await db.rules.get(r.id))?.pattern).toBe('bus')
   })
 
   it('usunięcie synchronizuje się jako tombstone', async () => {

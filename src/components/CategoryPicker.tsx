@@ -1,16 +1,21 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import { Plus } from 'lucide-react'
 import type { Category, CategoryKind } from '../db/types'
+import { CategoryForm } from './CategoryForm'
 import { CatIcon } from './ui'
 
-/** Siatka kategorii głównych + wiersz podkategorii wybranej kategorii. */
+/** Siatka kategorii głównych + wiersz podkategorii wybranej kategorii (+ szybkie dodawanie). */
 export function CategoryPicker({
-  kind, value, onChange, categories,
+  kind, value, onChange, categories, allowAdd = true,
 }: {
   kind: CategoryKind
   value: string | null
   onChange: (id: string | null) => void
   categories: Category[]
+  /** Kafelek „+” do szybkiego dodania kategorii/podkategorii */
+  allowAdd?: boolean
 }) {
+  const [adding, setAdding] = useState<{ parentId?: string } | null>(null)
   const byId = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories])
   const selected = value ? byId.get(value) : undefined
   const selectedRoot = selected?.parentId ? byId.get(selected.parentId) : selected
@@ -37,19 +42,49 @@ export function CategoryPicker({
             <span className="name">{c.name}</span>
           </button>
         ))}
-      </div>
-      {children.length > 0 && (
-        <div className="chips" aria-label="Podkategoria">
-          <button type="button" className={`chip ${value === selectedRoot!.id ? 'on' : ''}`} onClick={() => onChange(selectedRoot!.id)}>
-            {selectedRoot!.name} – ogólnie
+        {allowAdd && (
+          <button
+            type="button"
+            className="cat-cell add"
+            onClick={() => setAdding({})}
+            aria-label="Dodaj kategorię"
+            data-testid="cat-add"
+          >
+            <span className="cat-icon add-icon" style={{ width: 42, height: 42 }}>
+              <Plus size={22} />
+            </span>
+            <span className="name">Dodaj</span>
           </button>
+        )}
+      </div>
+      {selectedRoot && (children.length > 0 || allowAdd) && (
+        <div className="chips" aria-label="Podkategoria">
+          {children.length > 0 && (
+            <button type="button" className={`chip ${value === selectedRoot.id ? 'on' : ''}`} onClick={() => onChange(selectedRoot.id)}>
+              {selectedRoot.name} – ogólnie
+            </button>
+          )}
           {children.map((c) => (
             <button key={c.id} type="button" className={`chip ${value === c.id ? 'on' : ''}`} onClick={() => onChange(c.id)}>
               <span className="dot" style={{ background: c.color }} />
               {c.name}
             </button>
           ))}
+          {allowAdd && (
+            <button type="button" className="chip ghost-chip" onClick={() => setAdding({ parentId: selectedRoot.id })} data-testid="subcat-add">
+              <Plus size={14} /> Podkategoria
+            </button>
+          )}
         </div>
+      )}
+      {adding && (
+        <CategoryForm
+          defaultKind={kind}
+          parentId={adding.parentId}
+          lockKind
+          onClose={() => setAdding(null)}
+          onSaved={(c) => onChange(c.id)}
+        />
       )}
     </div>
   )

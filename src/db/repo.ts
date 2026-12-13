@@ -46,6 +46,8 @@ const PREFIX: Record<EntityName, string> = {
   recurring: 'rec',
   budgets: 'bud',
   settings: 'set',
+  templates: 'tpl',
+  rules: 'rule',
 }
 
 /** Zapis (utworzenie lub aktualizacja) z walidacją. */
@@ -104,6 +106,16 @@ export async function deleteAccount(id: string): Promise<void> {
     (await db.recurring.filter((r) => r.deleted !== 1 && (r.accountId === id || r.toAccountId === id)).count())
   if (used > 0)
     throw new ValidationError('Konto ma powiązane transakcje lub płatności cykliczne. Zamiast usuwać, zarchiwizuj je.')
+  // Szablony z tym kontem wracają do „ostatnio używanego konta”.
+  const tpls = await db.templates.filter((t) => t.deleted !== 1 && (t.accountId === id || t.toAccountId === id)).toArray()
+  for (const t of tpls) {
+    const { dirty: _d, createdAt: _c, updatedAt: _u, deleted: _x, ...rest } = t
+    await saveRecord('templates', {
+      ...rest,
+      accountId: t.accountId === id ? null : t.accountId,
+      toAccountId: t.toAccountId === id ? null : t.toAccountId,
+    })
+  }
   await deleteRecord('accounts', id)
 }
 
@@ -111,9 +123,12 @@ export async function deleteCategory(id: string): Promise<void> {
   const used =
     (await db.transactions.where('categoryId').equals(id).filter((t) => t.deleted !== 1).count()) +
     (await db.recurring.filter((r) => r.deleted !== 1 && r.categoryId === id).count()) +
-    (await db.categories.where('parentId').equals(id).filter((c) => c.deleted !== 1).count())
+    (await db.categories.where('parentId').equals(id).filter((c) => c.deleted !== 1).count()) +
+    (await db.templates.filter((t) => t.deleted !== 1 && t.categoryId === id).count())
   if (used > 0)
-    throw new ValidationError('Kategoria jest używana (transakcje, płatności lub podkategorie). Zamiast usuwać, zarchiwizuj ją.')
+    throw new ValidationError('Kategoria jest używana (transakcje, płatności, szablony lub podkategorie). Zamiast usuwać, zarchiwizuj ją.')
+  const rules = await db.rules.filter((r) => r.deleted !== 1 && r.categoryId === id).toArray()
+  for (const r of rules) await deleteRecord('rules', r.id)
   const budgets = await db.budgets.where('categoryId').equals(id).toArray()
   for (const b of budgets) await deleteRecord('budgets', b.id)
   await deleteRecord('categories', id)

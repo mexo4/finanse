@@ -5,9 +5,12 @@
  */
 import type { DateFormat, ISODate } from '../lib/dates'
 
-export type EntityName = 'accounts' | 'categories' | 'transactions' | 'recurring' | 'budgets' | 'settings'
+export type EntityName =
+  | 'accounts' | 'categories' | 'transactions' | 'recurring' | 'budgets' | 'settings' | 'templates' | 'rules'
 
-export const ENTITY_NAMES: EntityName[] = ['accounts', 'categories', 'transactions', 'recurring', 'budgets', 'settings']
+export const ENTITY_NAMES: EntityName[] = [
+  'accounts', 'categories', 'transactions', 'recurring', 'budgets', 'settings', 'templates', 'rules',
+]
 
 export interface BaseRecord {
   id: string
@@ -113,6 +116,42 @@ export interface Settings extends BaseRecord {
   rates: Record<string, number>
 }
 
+/**
+ * Szablon operacji: zapisana „klasyczna” operacja (np. „Bus Legnica–Lubin 8 zł”)
+ * dodawana jednym dotknięciem, bez stałego terminu. Kwotę można zmienić przy dodawaniu.
+ */
+export interface Template extends BaseRecord {
+  /** Nazwa wyświetlana na kafelku */
+  name: string
+  type: TransactionType
+  /** Domyślna kwota; null = zawsze pytaj o kwotę */
+  amount: number | null
+  /** Konto; null = ostatnio używane */
+  accountId: string | null
+  toAccountId: string | null
+  categoryId: string | null
+  /** Tytuł tworzonej operacji (puste = nazwa szablonu) */
+  title: string
+  note: string
+  tags: string[]
+  sortOrder: number
+}
+
+export type RuleMatch = 'contains' | 'startsWith' | 'equals'
+
+/** Reguła automatycznej kategoryzacji: tytuł pasujący do wzorca → kategoria (+ oznaczenia). */
+export interface Rule extends BaseRecord {
+  pattern: string
+  match: RuleMatch
+  /** Rodzaj operacji, którego dotyczy reguła */
+  kind: CategoryKind
+  categoryId: string
+  /** Oznaczenia dopisywane do operacji */
+  tags: string[]
+  enabled: boolean
+  sortOrder: number
+}
+
 export interface EntityMap {
   accounts: Account
   categories: Category
@@ -120,6 +159,8 @@ export interface EntityMap {
   recurring: Recurring
   budgets: Budget
   settings: Settings
+  templates: Template
+  rules: Rule
 }
 
 export type AnyRecord = EntityMap[EntityName]

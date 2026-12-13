@@ -8,7 +8,7 @@
 -- Model danych (typy TypeScript w src/db/types.ts) jest wspólny dla IndexedDB i Supabase.
 create table if not exists public.records (
   user_id           uuid        not null default auth.uid() references auth.users (id) on delete cascade,
-  entity            text        not null check (entity in ('accounts','categories','transactions','recurring','budgets','settings')),
+  entity            text        not null,
   id                text        not null check (char_length(id) between 1 and 200),
   data              jsonb       not null check (jsonb_typeof(data) = 'object' and pg_column_size(data) < 32000),
   updated_at        bigint      not null check (updated_at >= 0),
@@ -16,6 +16,11 @@ create table if not exists public.records (
   server_updated_at timestamptz not null default clock_timestamp(),
   primary key (user_id, entity, id)
 );
+
+-- Dozwolone encje (osobne ograniczenie, aby można je było rozszerzać przy kolejnych wersjach).
+alter table public.records drop constraint if exists records_entity_check;
+alter table public.records add constraint records_entity_check
+  check (entity in ('accounts','categories','transactions','recurring','budgets','settings','templates','rules'));
 
 create index if not exists records_user_server_updated_idx
   on public.records (user_id, server_updated_at);

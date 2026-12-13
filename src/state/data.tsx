@@ -7,7 +7,7 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db'
 import { defaultSettings } from '../db/seed'
-import type { Account, Budget, Category, Recurring, Settings, Transaction } from '../db/types'
+import type { Account, Budget, Category, Recurring, Rule, Settings, Template, Transaction } from '../db/types'
 import { SETTINGS_ID } from '../db/types'
 import { balancesMap, type FxSettings } from '../lib/finance'
 
@@ -19,6 +19,8 @@ export interface AppData {
   transactions: Transaction[]
   recurring: Recurring[]
   budgets: Budget[]
+  templates: Template[]
+  rules: Rule[]
   settings: Settings
   fx: FxSettings
   balances: Map<string, number>
@@ -34,13 +36,15 @@ const Ctx = createContext<AppData | null>(null)
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const raw = useLiveQuery(async () => {
-    const [accounts, categories, transactions, recurring, budgets, settings] = await Promise.all([
+    const [accounts, categories, transactions, recurring, budgets, settings, templates, rules] = await Promise.all([
       db.accounts.toArray(),
       db.categories.toArray(),
       db.transactions.toArray(),
       db.recurring.toArray(),
       db.budgets.toArray(),
       db.settings.get(SETTINGS_ID),
+      db.templates.toArray(),
+      db.rules.toArray(),
     ])
     return {
       accounts: accounts.filter(alive).sort(bySort),
@@ -48,6 +52,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       transactions: transactions.filter(alive),
       recurring: recurring.filter(alive),
       budgets: budgets.filter(alive),
+      templates: templates.filter(alive).sort(bySort),
+      rules: rules.filter(alive).sort((a, b) => a.sortOrder - b.sortOrder),
       settings: settings && settings.deleted !== 1 ? settings : defaultSettings(),
     }
   }, [])
@@ -59,6 +65,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       transactions: [],
       recurring: [],
       budgets: [],
+      templates: [],
+      rules: [],
       settings: defaultSettings(),
     }
     return {

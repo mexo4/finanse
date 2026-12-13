@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie'
-import type { Account, Budget, Category, EntityName, Recurring, Settings, Transaction } from './types'
+import type { Account, Budget, Category, EntityName, Recurring, Rule, Settings, Template, Transaction } from './types'
 
 export interface MetaRow {
   key: string
@@ -22,6 +22,8 @@ export class FinanceDB extends Dexie {
   recurring!: Table<Recurring, string>
   budgets!: Table<Budget, string>
   settings!: Table<Settings, string>
+  templates!: Table<Template, string>
+  rules!: Table<Rule, string>
   /** Dane techniczne – tylko lokalnie (kursor synchronizacji, właściciel danych itp.) */
   meta!: Table<MetaRow, string>
   /** Lokalne migawki kopii zapasowych */
@@ -39,9 +41,14 @@ export class FinanceDB extends Dexie {
       meta: 'key',
       backups: '++id, createdAt',
     })
+    // v2: szablony operacji i reguły kategoryzacji
+    this.version(2).stores({
+      templates: 'id, dirty',
+      rules: 'id, dirty',
+    })
   }
 
-  table_(name: EntityName): Table<Transaction | Account | Category | Recurring | Budget | Settings, string> {
+  table_(name: EntityName): Table<Transaction | Account | Category | Recurring | Budget | Settings | Template | Rule, string> {
     return this.table(name)
   }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
-  ChartPie, CloudCog, House, List, Menu, Plus, Repeat, Settings, Tags, Target, Wallet,
+  ChartPie, CloudCog, House, List, Menu, Plus, Repeat, Settings, SlidersHorizontal, Tags, Target, Wallet, Zap,
 } from 'lucide-react'
 import { getSyncState, subscribeSync, type SyncState } from '../sync/sync'
 import { useTxEditor } from './TxEditor'
@@ -15,6 +15,8 @@ const NAV = [
   { to: '/kategorie', label: 'Kategorie', icon: Tags },
   { to: '/cykliczne', label: 'Regularne płatności', icon: Repeat },
   { to: '/budzety', label: 'Budżety', icon: Target },
+  { to: '/szablony', label: 'Szablony', icon: Zap },
+  { to: '/zaawansowane', label: 'Zaawansowane', icon: SlidersHorizontal },
   { to: '/ustawienia', label: 'Ustawienia', icon: Settings },
   { to: '/synchronizacja', label: 'Synchronizacja', icon: CloudCog },
 ]
@@ -83,7 +85,9 @@ export function Layout() {
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [loc.pathname])
-  const inMore = ['/raporty', '/kategorie', '/cykliczne', '/budzety', '/ustawienia', '/synchronizacja'].some((p) =>
+  const inMore = [
+    '/raporty', '/kategorie', '/cykliczne', '/budzety', '/szablony', '/zaawansowane', '/reguly', '/import', '/ustawienia', '/synchronizacja',
+  ].some((p) =>
     loc.pathname.startsWith(p),
   )
   return (

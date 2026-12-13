@@ -1,10 +1,12 @@
 /** Globalny kontekst: formularz transakcji i okno szczegółów dostępne z każdego ekranu. */
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
-import { Copy, Pencil, Trash2 } from 'lucide-react'
+import { Copy, Pencil, Trash2, Zap } from 'lucide-react'
 import type { Transaction } from '../db/types'
 import { TYPE_LABELS } from '../db/types'
 import { db } from '../db/db'
-import { deleteRecord } from '../db/repo'
+import { deleteRecord, saveRecord } from '../db/repo'
+import { matchesTemplate } from '../lib/automation'
+import { transactionToTemplate } from '../lib/templates'
 import { useData } from '../state/data'
 import { formatDate, todayISO } from '../lib/dates'
 import { FREQUENCY_LABELS } from '../db/types'
@@ -22,7 +24,7 @@ interface Editor {
 const Ctx = createContext<Editor | null>(null)
 
 export function TxEditorProvider({ children }: { children: ReactNode }) {
-  const [form, setForm] = useState<{ initial?: Partial<Transaction>; key: number } | null>(null)
+  const [form, setForm] = useState<{ initial?: Partial<Transaction>; key: number; copy?: boolean } | null>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
   const openNew = useCallback((initial?: Partial<Transaction>) => setForm({ initial, key: Date.now() }), [])
   const openEdit = useCallback((t: Transaction) => {
@@ -32,14 +34,14 @@ export function TxEditorProvider({ children }: { children: ReactNode }) {
   const openDuplicate = useCallback((t: Transaction) => {
     setDetailId(null)
     const { id: _id, createdAt: _c, updatedAt: _u, recurringId: _r, ...rest } = t
-    setForm({ initial: { ...rest, date: todayISO(), time: null }, key: Date.now() })
+    setForm({ initial: { ...rest, date: todayISO(), time: null }, key: Date.now(), copy: true })
   }, [])
   const openDetail = useCallback((id: string) => setDetailId(id), [])
   const value = useMemo(() => ({ openNew, openEdit, openDuplicate, openDetail }), [openNew, openEdit, openDuplicate, openDetail])
   return (
     <Ctx.Provider value={value}>
       {children}
-      {form && <TxForm key={form.key} initial={form.initial} onClose={() => setForm(null)} />}
+      {form && <TxForm key={form.key} initial={form.initial} copy={form.copy} onClose={() => setForm(null)} />}
       {detailId && <TxDetail id={detailId} onClose={() => setDetailId(null)} />}
     </Ctx.Provider>
   )
@@ -52,7 +54,7 @@ export function useTxEditor(): Editor {
 }
 
 function TxDetail({ id, onClose }: { id: string; onClose: () => void }) {
-  const { transactions, accountsById, categoriesById, recurring, settings } = useData()
+  const { transactions, accountsById, categoriesById, recurring, settings, templates } = useData()
   const { openEdit, openDuplicate } = useTxEditor()
   const confirm = useConfirm()
   const toast = useToast()
@@ -84,6 +86,14 @@ function TxDetail({ id, onClose }: { id: string; onClose: () => void }) {
           }
         : undefined,
     })
+  }
+
+  const hasTemplate = templates.some((tpl) => matchesTemplate(t, tpl))
+
+  async function makeTemplate() {
+    const name = t!.title || (t!.type === 'transfer' ? 'Przelew' : categoryLabel(t!.categoryId, categoriesById))
+    await saveRecord('templates', transactionToTemplate(t!, name, templates.length))
+    toast(`Dodano szablon „${name.slice(0, 40)}” – znajdziesz go na pulpicie i w formularzu.`)
   }
 
   const rows: [string, ReactNode][] = [
@@ -137,6 +147,11 @@ function TxDetail({ id, onClose }: { id: string; onClose: () => void }) {
             ))}
           </tbody>
         </table>
+        {!hasTemplate && (
+          <button className="btn sm ghost" type="button" onClick={() => void makeTemplate()} data-testid="tx-make-template">
+            <Zap size={15} /> Utwórz szablon z tej operacji
+          </button>
+        )}
       </div>
     </Modal>
   )

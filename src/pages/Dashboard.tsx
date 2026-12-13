@@ -16,6 +16,7 @@ import { monthKey, todayISO } from '../lib/dates'
 import { formatPercent } from '../lib/money'
 import { txLink } from '../lib/links'
 import { InstallHint } from '../components/InstallHint'
+import { QuickAddCard } from '../components/QuickAdd'
 
 export default function Dashboard() {
   const data = useData()
@@ -81,6 +82,8 @@ export default function Dashboard() {
         </div>
 
         <DueConfirmations className="span-12" />
+
+        <QuickAddCard className="span-12" />
 
         <div className="card span-7">
           <div className="card-head">

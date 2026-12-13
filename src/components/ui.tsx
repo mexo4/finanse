@@ -1,6 +1,7 @@
 import {
-  createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode,
+  createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { formatMoney } from '../lib/money'
 import { getIcon } from '../lib/icons'
@@ -99,6 +100,10 @@ export function Empty({ icon, title, children }: { icon?: ReactNode; title: stri
 
 /* ---------------- Okno modalne ---------------- */
 
+/** Stos otwartych okien – Escape zamyka tylko okno na wierzchu (np. kategoria nad formularzem). */
+const modalStack: number[] = []
+let modalSeq = 0
+
 export function Modal({
   title, onClose, children, footer, wide, labelledBy,
 }: {
@@ -114,8 +119,10 @@ export function Modal({
   closeRef.current = onClose
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null
+    const myId = ++modalSeq
+    modalStack.push(myId)
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && modalStack[modalStack.length - 1] === myId) {
         e.stopPropagation()
         closeRef.current()
       }
@@ -128,13 +135,17 @@ export function Modal({
     if (first && window.matchMedia('(pointer: fine)').matches) first.focus()
     else ref.current?.focus()
     return () => {
+      const i = modalStack.indexOf(myId)
+      if (i >= 0) modalStack.splice(i, 1)
       document.removeEventListener('keydown', onKey)
       document.body.style.overflow = overflow
       prev?.focus?.()
     }
   }, [])
-  const id = labelledBy ?? 'modal-title'
-  return (
+  const autoId = useId()
+  const id = labelledBy ?? `modal-${autoId}`
+  // Portal do <body>: okno nie dziedziczy przewijania ani transformacji rodzica (okna zagnieżdżone).
+  return createPortal(
     <div
       className="backdrop"
       onMouseDown={(e) => {
@@ -151,7 +162,8 @@ export function Modal({
         <div className="sheet-body">{children}</div>
         {footer && <div className="sheet-foot">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

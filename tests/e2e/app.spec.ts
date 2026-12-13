@@ -179,13 +179,147 @@ test('układ bez poziomego przewijania na wszystkich ekranach', async ({ page })
   await goto(page, '/ustawienia')
   await page.getByRole('button', { name: 'Dodaj demo' }).click()
   await expect(page.getByRole('button', { name: 'Usuń demo' })).toBeVisible()
-  for (const p of ['/', '/transakcje', '/konta', '/raporty', '/kategorie', '/cykliczne', '/budzety', '/ustawienia', '/synchronizacja']) {
+  for (const p of [
+    '/', '/transakcje', '/konta', '/raporty', '/kategorie', '/cykliczne', '/budzety', '/szablony', '/reguly', '/import',
+    '/zaawansowane', '/ustawienia', '/synchronizacja',
+  ]) {
     await goto(page, p)
     await page.waitForLoadState('networkidle')
     await page.waitForTimeout(600)
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow, `poziome przewijanie na ${p}`).toBeLessThanOrEqual(0)
   }
+})
+
+test('szablon: zapis z formularza, dodawanie jednym dotknięciem i ze zmianą kwoty', async ({ page }) => {
+  await fresh(page)
+  await openAdd(page)
+  let dlg = page.getByRole('dialog')
+  await dlg.getByTestId('tx-amount').fill('8')
+  await dlg.getByRole('radio', { name: 'Transport' }).click()
+  await dlg.getByTestId('tx-title').fill('Bus Legnica–Lubin')
+  await dlg.getByTestId('save-as-template').check()
+  await dlg.getByTestId('tx-save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  // Pulpit: kafelek szablonu – jedno dotknięcie dodaje operację
+  await goto(page, '/')
+  const tile = page.getByTestId('tpl-tile').filter({ hasText: 'Bus Legnica–Lubin' })
+  await expect(tile).toBeVisible()
+  await tile.click()
+  await expect(page.getByText('Dodano: Bus Legnica–Lubin')).toBeVisible()
+
+  // Ołówek: formularz z wypełnionymi danymi, zmiana kwoty
+  await page.getByRole('button', { name: 'Zmień kwotę i dodaj: Bus Legnica–Lubin' }).click()
+  dlg = page.getByRole('dialog')
+  await expect(dlg.getByTestId('tx-amount')).toHaveValue('8,00')
+  await expect(dlg.getByTestId('tx-title')).toHaveValue('Bus Legnica–Lubin')
+  await expect(dlg.getByRole('radio', { name: 'Transport' })).toHaveAttribute('aria-checked', 'true')
+  await dlg.getByTestId('tx-amount').fill('10')
+  await dlg.getByTestId('tx-save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  // Szablon dostępny także na górze formularza
+  await openAdd(page)
+  await page.getByRole('dialog').getByTestId('tpl-chip').first().click()
+  await expect(page.getByRole('dialog').getByTestId('tx-amount')).toHaveValue('8,00')
+  await page.getByRole('dialog').getByRole('button', { name: 'Zamknij' }).click()
+
+  await goto(page, '/transakcje')
+  await expect(page.getByTestId('tx-row').filter({ hasText: 'Bus Legnica–Lubin' })).toHaveCount(3)
+  expect(await accountBalance(page, 'Główne')).toContain('26,00')
+  await goto(page, '/szablony')
+  await expect(page.getByTestId('tpl-row')).toHaveCount(1)
+})
+
+test('plusik w siatce kategorii dodaje kategorię i podkategorię', async ({ page }) => {
+  await fresh(page)
+  await openAdd(page)
+  await page.getByTestId('cat-add').click()
+  await expect(page.getByRole('dialog')).toHaveCount(2)
+  await page.getByRole('dialog').last().getByTestId('category-name').fill('Bus miejski')
+  await page.getByRole('dialog').last().getByTestId('category-save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  const dlg = page.getByRole('dialog')
+  await expect(dlg.getByRole('radio', { name: 'Bus miejski' })).toHaveAttribute('aria-checked', 'true')
+  // Podkategoria
+  await dlg.getByTestId('subcat-add').click()
+  await page.getByRole('dialog').last().getByTestId('category-name').fill('Bilet miesięczny')
+  await page.getByRole('dialog').last().getByTestId('category-save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect(dlg.getByRole('button', { name: 'Bilet miesięczny' })).toHaveClass(/on/)
+  // Escape w oknie kategorii zamyka tylko je, nie formularz operacji
+  await dlg.getByTestId('cat-add').click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await dlg.getByTestId('tx-amount').fill('99')
+  await dlg.getByTestId('tx-save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await goto(page, '/transakcje')
+  await expect(page.getByTestId('tx-row').filter({ hasText: 'Bilet miesięczny' })).toHaveCount(1)
+})
+
+test('reguła i historia automatycznie dobierają kategorię', async ({ page }) => {
+  await fresh(page)
+  await goto(page, '/reguly')
+  await page.getByTestId('rule-new').click()
+  const r = page.getByRole('dialog')
+  await r.getByTestId('rule-pattern').fill('bus')
+  await r.getByRole('radio', { name: 'Transport' }).click()
+  await r.getByTestId('rule-save').click()
+  await expect(page.getByTestId('rule-row')).toHaveCount(1)
+
+  await openAdd(page)
+  const dlg = page.getByRole('dialog')
+  await dlg.getByTestId('tx-amount').fill('8')
+  await dlg.getByTestId('tx-title').fill('BUS nocny')
+  await expect(dlg.getByTestId('auto-category')).toBeVisible()
+  await expect(dlg.getByRole('radio', { name: 'Transport' })).toHaveAttribute('aria-checked', 'true')
+  await dlg.getByTestId('tx-save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  // Historia: ten sam tytuł bez reguły → ta sama kategoria; podpowiedź tytułu uzupełnia kwotę
+  await addTx(page, { amount: '15', category: 'Edukacja', title: 'Kurs angielskiego' })
+  await openAdd(page)
+  await dlg.getByTestId('tx-title').fill('kurs')
+  await dlg.getByRole('option', { name: /Kurs angielskiego/ }).click()
+  await expect(dlg.getByTestId('tx-amount')).toHaveValue('15,00')
+  await expect(dlg.getByRole('radio', { name: 'Edukacja' })).toHaveAttribute('aria-checked', 'true')
+})
+
+test('import wyciągu z banku (CSV) bez duplikatów przy ponownym imporcie', async ({ page }) => {
+  await fresh(page)
+  const csv = 'Data operacji;Opis;Kwota\n10.12.2026;Biedronka;-25,99\n11.12.2026;Przelew przychodzący;100,00\n'
+  const file = { name: 'wyciag.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) }
+  await goto(page, '/import')
+  await page.getByTestId('bank-file').setInputFiles(file)
+  await expect(page.getByTestId('bank-count')).toHaveText('2')
+  await page.getByTestId('bank-import').click()
+  await page.getByTestId('confirm-ok').click()
+  await expect(page.getByText('Zaimportowano 2 operacji')).toBeVisible()
+  await page.getByTestId('bank-file').setInputFiles(file)
+  await expect(page.getByTestId('bank-count')).toHaveText('0')
+  await goto(page, '/transakcje')
+  await expect(page.getByTestId('tx-row')).toHaveCount(2)
+  expect(await accountBalance(page, 'Główne')).toContain('74,01')
+})
+
+test('ekran Zaawansowane: prognoza, wykrywanie i zbiorcza zmiana kategorii', async ({ page }) => {
+  await fresh(page)
+  await addTx(page, { amount: '10', category: 'Transport', title: 'A' })
+  await addTx(page, { amount: '20', category: 'Transport', title: 'B' })
+  await goto(page, '/zaawansowane')
+  await expect(page.getByTestId('forecast')).toBeVisible()
+  await expect(page.getByTestId('recurring-detector')).toBeVisible()
+  await expect(page.getByTestId('duplicates')).toBeVisible()
+  await page.getByTestId('bulk-from').selectOption({ label: 'Transport' })
+  await page.getByTestId('bulk-to').selectOption({ label: 'Edukacja' })
+  await expect(page.getByTestId('bulk-run')).toHaveText('Przenieś 2 operacji')
+  await page.getByTestId('bulk-run').click()
+  await page.getByTestId('confirm-ok').click()
+  await expect(page.getByText('Przeniesiono 2 operacji')).toBeVisible()
+  await goto(page, '/transakcje')
+  await expect(page.getByTestId('tx-row').filter({ hasText: 'Edukacja' })).toHaveCount(2)
 })
 
 test('brak konfiguracji Supabase jest jasno komunikowany', async ({ page }) => {

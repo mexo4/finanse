@@ -119,6 +119,36 @@ export const settingsSchema = z.object({
   rates: z.record(z.string(), z.number().int().positive()),
 })
 
+export const templateSchema = z
+  .object({
+    ...base,
+    name: z.string().trim().min(1, 'Podaj nazwę').max(60),
+    type: z.enum(['income', 'expense', 'transfer']),
+    amount: positiveMinor.nullable(),
+    accountId: id.nullable(),
+    toAccountId: id.nullable(),
+    categoryId: id.nullable(),
+    title: text(120),
+    note: text(2000),
+    tags: z.array(z.string().max(40)).max(20),
+    sortOrder: z.number().int(),
+  })
+  .superRefine((t, ctx) => {
+    if (t.type === 'transfer' && t.accountId && t.toAccountId === t.accountId)
+      ctx.addIssue({ code: 'custom', message: 'Konta przelewu muszą być różne', path: ['toAccountId'] })
+  })
+
+export const ruleSchema = z.object({
+  ...base,
+  pattern: z.string().trim().min(2, 'Wzorzec musi mieć co najmniej 2 znaki').max(80),
+  match: z.enum(['contains', 'startsWith', 'equals']),
+  kind: z.enum(['expense', 'income']),
+  categoryId: id,
+  tags: z.array(z.string().max(40)).max(10),
+  enabled: z.boolean(),
+  sortOrder: z.number().int(),
+})
+
 export const SCHEMAS: Record<EntityName, z.ZodType> = {
   accounts: accountSchema,
   categories: categorySchema,
@@ -126,6 +156,8 @@ export const SCHEMAS: Record<EntityName, z.ZodType> = {
   recurring: recurringSchema,
   budgets: budgetSchema,
   settings: settingsSchema,
+  templates: templateSchema,
+  rules: ruleSchema,
 }
 
 /** Usuwa pola lokalne i waliduje rekord encji. */

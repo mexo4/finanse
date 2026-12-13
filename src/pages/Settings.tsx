@@ -18,7 +18,7 @@ import { formatDate, type DateFormat } from '../lib/dates'
 import { ENTITY_NAMES } from '../db/types'
 
 const ENTITY_LABELS: Record<string, string> = {
-  accounts: 'Konta', categories: 'Kategorie', transactions: 'Transakcje', recurring: 'Płatności cykliczne', budgets: 'Budżety', settings: 'Ustawienia',
+  accounts: 'Konta', categories: 'Kategorie', transactions: 'Transakcje', recurring: 'Płatności cykliczne', budgets: 'Budżety', settings: 'Ustawienia', templates: 'Szablony', rules: 'Reguły',
 }
 
 export default function SettingsPage() {

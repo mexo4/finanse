@@ -1366,3 +1366,164 @@ details.more > summary::-webkit-details-marker {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* ---------- Szablony, podpowiedzi, automatyzacja ---------- */
+
+.accent {
+  color: var(--accent);
+}
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+.link-btn:hover {
+  color: var(--accent);
+}
+.table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.cat-icon.add-icon {
+  background: transparent;
+  border: 2px dashed var(--border-strong);
+  color: var(--text-2);
+}
+.cat-cell.add:hover .add-icon {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.chip.ghost-chip {
+  border-style: dashed;
+  color: var(--accent);
+}
+
+/* Pasek szablonów w formularzu: jedna linia przewijana poziomo */
+.tpl-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin: -2px -2px 0;
+  padding: 2px;
+  scrollbar-width: none;
+}
+.tpl-strip::-webkit-scrollbar {
+  display: none;
+}
+.tpl-chip {
+  flex: none;
+  max-width: 230px;
+}
+.tpl-chip .ellipsis {
+  min-width: 0;
+}
+
+/* Kafelki szybkiego dodawania na pulpicie */
+.tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+.tpl-tile {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  min-width: 0;
+}
+.tpl-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 4px 10px 10px;
+  background: none;
+  border: 0;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.tpl-main:hover {
+  background: var(--surface-3);
+}
+.tpl-main:active {
+  transform: scale(0.98);
+}
+.tpl-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.tpl-name {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.tpl-edit {
+  align-self: center;
+  margin-right: 4px;
+  flex: none;
+}
+
+/* Podpowiedzi tytułów z historii */
+.suggest-wrap {
+  position: relative;
+}
+.suggest {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 5;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+  overflow: hidden;
+}
+.suggest-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  min-width: 0;
+}
+.suggest-item:first-child {
+  border-top: 0;
+}
+.suggest-item:hover,
+.suggest-item:focus-visible {
+  background: var(--surface-2);
+}
+.suggest-item .tiny {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dup-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
