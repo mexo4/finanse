@@ -35,10 +35,12 @@ jobs:
         env:
           # Adres repozytorium: https://<użytkownik>.github.io/<repozytorium>/
           BASE_PATH: /${{ github.event.repository.name }}/
-          # Publiczne wartości Supabase (opcjonalne) – ustaw w Settings → Secrets and variables → Actions → Variables.
-          # Klucz anon/publishable jest publiczny z założenia; NIGDY nie wpisuj tu klucza service_role.
-          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          # Publiczne wartości Supabase. Zmienne repozytorium (Settings → Secrets and variables →
+          # Actions → Variables) mają pierwszeństwo; poniżej domyślny projekt.
+          # Klucz publishable jest publiczny z założenia (i tak trafia do przeglądarki);
+          # NIGDY nie wpisuj tu klucza secret / service_role.
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://ovktfjyynsbumkgvpbey.supabase.co' }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || 'sb_publishable_TbqEXQ4Rvzm7tkGYlyUubA_Eckkbfiw' }}
         run: npm run build
 
       - uses: actions/upload-pages-artifact@v3
