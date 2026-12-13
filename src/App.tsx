@@ -1,0 +1,50 @@
+import { HashRouter, Route, Routes, Navigate } from 'react-router-dom'
+import { DataProvider } from './state/data'
+import { ConfirmProvider, ToastProvider } from './components/ui'
+import { TxEditorProvider } from './components/TxEditor'
+import { Layout } from './components/Layout'
+import { UpdatePrompt } from './components/InstallHint'
+import Dashboard from './pages/Dashboard'
+import Transactions from './pages/Transactions'
+import Accounts, { AccountDetail } from './pages/Accounts'
+import Categories from './pages/Categories'
+import Reports from './pages/Reports'
+import RecurringPage from './pages/Recurring'
+import Budgets from './pages/Budgets'
+import SettingsPage from './pages/Settings'
+import SyncPage from './pages/Sync'
+
+/**
+ * HashRouter: adresy w postaci /#/konta działają na GitHub Pages także po odświeżeniu strony
+ * (serwer zawsze dostaje index.html), bez dodatkowych przekierowań 404.
+ */
+export default function App() {
+  return (
+    <ToastProvider>
+      <ConfirmProvider>
+        <DataProvider>
+          <HashRouter>
+            <TxEditorProvider>
+              <UpdatePrompt />
+              <Routes>
+                <Route element={<Layout />}>
+                  <Route index element={<Dashboard />} />
+                  <Route path="transakcje" element={<Transactions />} />
+                  <Route path="konta" element={<Accounts />} />
+                  <Route path="konta/:id" element={<AccountDetail />} />
+                  <Route path="kategorie" element={<Categories />} />
+                  <Route path="raporty" element={<Reports />} />
+                  <Route path="cykliczne" element={<RecurringPage />} />
+                  <Route path="budzety" element={<Budgets />} />
+                  <Route path="ustawienia" element={<SettingsPage />} />
+                  <Route path="synchronizacja" element={<SyncPage />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Route>
+              </Routes>
+            </TxEditorProvider>
+          </HashRouter>
+        </DataProvider>
+      </ConfirmProvider>
+    </ToastProvider>
+  )
+}

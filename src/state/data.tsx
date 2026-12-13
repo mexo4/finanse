@@ -1,0 +1,81 @@
+/**
+ * Dostawca danych: jedno reaktywne zapytanie do IndexedDB (Dexie liveQuery)
+ * + pochodne (salda, mapy). Każda zmiana w bazie (lokalna lub z synchronizacji)
+ * automatycznie odświeża interfejs.
+ */
+import { createContext, useContext, useMemo, type ReactNode } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../db/db'
+import { defaultSettings } from '../db/seed'
+import type { Account, Budget, Category, Recurring, Settings, Transaction } from '../db/types'
+import { SETTINGS_ID } from '../db/types'
+import { balancesMap, type FxSettings } from '../lib/finance'
+
+export interface AppData {
+  loaded: boolean
+  /** Wszystkie konta (również archiwalne), bez usuniętych */
+  accounts: Account[]
+  categories: Category[]
+  transactions: Transaction[]
+  recurring: Recurring[]
+  budgets: Budget[]
+  settings: Settings
+  fx: FxSettings
+  balances: Map<string, number>
+  accountsById: Map<string, Account>
+  categoriesById: Map<string, Category>
+}
+
+const alive = <T extends { deleted: 0 | 1 }>(r: T) => r.deleted !== 1
+const bySort = <T extends { sortOrder: number; name: string }>(a: T, b: T) =>
+  a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'pl')
+
+const Ctx = createContext<AppData | null>(null)
+
+export function DataProvider({ children }: { children: ReactNode }) {
+  const raw = useLiveQuery(async () => {
+    const [accounts, categories, transactions, recurring, budgets, settings] = await Promise.all([
+      db.accounts.toArray(),
+      db.categories.toArray(),
+      db.transactions.toArray(),
+      db.recurring.toArray(),
+      db.budgets.toArray(),
+      db.settings.get(SETTINGS_ID),
+    ])
+    return {
+      accounts: accounts.filter(alive).sort(bySort),
+      categories: categories.filter(alive).sort(bySort),
+      transactions: transactions.filter(alive),
+      recurring: recurring.filter(alive),
+      budgets: budgets.filter(alive),
+      settings: settings && settings.deleted !== 1 ? settings : defaultSettings(),
+    }
+  }, [])
+
+  const value = useMemo<AppData>(() => {
+    const d = raw ?? {
+      accounts: [],
+      categories: [],
+      transactions: [],
+      recurring: [],
+      budgets: [],
+      settings: defaultSettings(),
+    }
+    return {
+      loaded: !!raw,
+      ...d,
+      fx: { baseCurrency: d.settings.baseCurrency, rates: d.settings.rates },
+      balances: balancesMap(d.accounts, d.transactions),
+      accountsById: new Map(d.accounts.map((a) => [a.id, a])),
+      categoriesById: new Map(d.categories.map((c) => [c.id, c])),
+    }
+  }, [raw])
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
+export function useData(): AppData {
+  const v = useContext(Ctx)
+  if (!v) throw new Error('useData poza DataProvider')
+  return v
+}

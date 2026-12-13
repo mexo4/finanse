@@ -1,0 +1,58 @@
+import Dexie, { type Table } from 'dexie'
+import type { Account, Budget, Category, EntityName, Recurring, Settings, Transaction } from './types'
+
+export interface MetaRow {
+  key: string
+  value: unknown
+}
+
+export interface BackupRow {
+  id?: number
+  createdAt: number
+  reason: string
+  /** Zserializowany pełny eksport (JSON) */
+  json: string
+  size: number
+}
+
+export class FinanceDB extends Dexie {
+  accounts!: Table<Account, string>
+  categories!: Table<Category, string>
+  transactions!: Table<Transaction, string>
+  recurring!: Table<Recurring, string>
+  budgets!: Table<Budget, string>
+  settings!: Table<Settings, string>
+  /** Dane techniczne – tylko lokalnie (kursor synchronizacji, właściciel danych itp.) */
+  meta!: Table<MetaRow, string>
+  /** Lokalne migawki kopii zapasowych */
+  backups!: Table<BackupRow, number>
+
+  constructor(name = 'finanse') {
+    super(name)
+    this.version(1).stores({
+      accounts: 'id, dirty',
+      categories: 'id, kind, parentId, dirty',
+      transactions: 'id, date, accountId, toAccountId, categoryId, type, recurringId, dirty',
+      recurring: 'id, dirty',
+      budgets: 'id, month, categoryId, dirty',
+      settings: 'id, dirty',
+      meta: 'key',
+      backups: '++id, createdAt',
+    })
+  }
+
+  table_(name: EntityName): Table<Transaction | Account | Category | Recurring | Budget | Settings, string> {
+    return this.table(name)
+  }
+}
+
+export const db = new FinanceDB()
+
+export async function getMeta<T>(key: string, fallback: T): Promise<T> {
+  const row = await db.meta.get(key)
+  return row ? (row.value as T) : fallback
+}
+
+export async function setMeta(key: string, value: unknown): Promise<void> {
+  await db.meta.put({ key, value })
+}

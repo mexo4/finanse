@@ -1,0 +1,154 @@
+/** Walidacja rekordów (import, dane z synchronizacji, zapis z formularzy). */
+import { z } from 'zod'
+import { isValidISODate, isValidTime } from './dates'
+import type { EntityMap, EntityName } from '../db/types'
+
+const MAX_AMOUNT = 1_000_000_000_000_00 // 1 bln w jednostkach minimalnych – rozsądny limit
+const id = z.string().min(1).max(200)
+const minor = z.number().int().refine((v) => Math.abs(v) <= MAX_AMOUNT, 'Kwota poza zakresem')
+const positiveMinor = minor.refine((v) => v > 0, 'Kwota musi być większa od zera')
+const isoDate = z.string().refine(isValidISODate, 'Nieprawidłowa data')
+const currency = z.string().regex(/^[A-Z]{3}$/, 'Nieprawidłowy kod waluty')
+const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Nieprawidłowy kolor')
+const text = (max: number) => z.string().max(max)
+
+const base = {
+  id,
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+  deleted: z.union([z.literal(0), z.literal(1)]),
+}
+
+export const tombstoneSchema = z.object({
+  id,
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+  deleted: z.literal(1),
+})
+
+export const accountSchema = z.object({
+  ...base,
+  name: z.string().trim().min(1, 'Podaj nazwę').max(60),
+  type: z.enum(['bank', 'savings', 'cash', 'investment', 'spending', 'custom']),
+  currency,
+  openingBalance: minor,
+  description: text(500),
+  color,
+  icon: text(40),
+  archived: z.boolean(),
+  includeInTotal: z.boolean(),
+  sortOrder: z.number().int(),
+})
+
+export const categorySchema = z.object({
+  ...base,
+  name: z.string().trim().min(1, 'Podaj nazwę').max(60),
+  kind: z.enum(['expense', 'income']),
+  icon: text(40),
+  color,
+  parentId: id.nullable(),
+  archived: z.boolean(),
+  sortOrder: z.number().int(),
+})
+
+export const transactionSchema = z
+  .object({
+    ...base,
+    type: z.enum(['income', 'expense', 'transfer']),
+    amount: positiveMinor,
+    accountId: id,
+    toAccountId: id.nullable(),
+    toAmount: positiveMinor.nullable(),
+    categoryId: id.nullable(),
+    date: isoDate,
+    time: z.string().refine(isValidTime, 'Nieprawidłowa godzina').nullable(),
+    title: text(120),
+    note: text(2000),
+    tags: z.array(z.string().max(40)).max(20),
+    recurringId: id.nullable(),
+  })
+  .superRefine((t, ctx) => {
+    if (t.type === 'transfer') {
+      if (!t.toAccountId) ctx.addIssue({ code: 'custom', message: 'Wybierz konto docelowe', path: ['toAccountId'] })
+      if (t.toAccountId === t.accountId)
+        ctx.addIssue({ code: 'custom', message: 'Konta przelewu muszą być różne', path: ['toAccountId'] })
+    }
+  })
+
+export const recurringSchema = z
+  .object({
+    ...base,
+    title: z.string().trim().min(1, 'Podaj nazwę').max(120),
+    type: z.enum(['income', 'expense', 'transfer']),
+    amount: positiveMinor,
+    accountId: id,
+    toAccountId: id.nullable(),
+    toAmount: positiveMinor.nullable(),
+    categoryId: id.nullable(),
+    frequency: z.enum(['daily', 'weekly', 'monthly', 'yearly']),
+    interval: z.number().int().min(1).max(365),
+    startDate: isoDate,
+    endDate: isoDate.nullable(),
+    nextIndex: z.number().int().min(0),
+    paused: z.boolean(),
+    mode: z.enum(['auto', 'confirm']),
+    note: text(2000),
+  })
+  .superRefine((r, ctx) => {
+    if (r.endDate && r.endDate < r.startDate)
+      ctx.addIssue({ code: 'custom', message: 'Data zakończenia przed datą rozpoczęcia', path: ['endDate'] })
+    if (r.type === 'transfer' && (!r.toAccountId || r.toAccountId === r.accountId))
+      ctx.addIssue({ code: 'custom', message: 'Wybierz inne konto docelowe', path: ['toAccountId'] })
+  })
+
+export const budgetSchema = z.object({
+  ...base,
+  categoryId: id,
+  amount: positiveMinor,
+  month: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+    .nullable(),
+  warnAt: z.number().int().min(1).max(100),
+})
+
+export const settingsSchema = z.object({
+  ...base,
+  baseCurrency: currency,
+  dateFormat: z.enum(['dd.MM.yyyy', 'yyyy-MM-dd', 'd MMM yyyy']),
+  rates: z.record(z.string(), z.number().int().positive()),
+})
+
+export const SCHEMAS: Record<EntityName, z.ZodType> = {
+  accounts: accountSchema,
+  categories: categorySchema,
+  transactions: transactionSchema,
+  recurring: recurringSchema,
+  budgets: budgetSchema,
+  settings: settingsSchema,
+}
+
+/** Usuwa pola lokalne i waliduje rekord encji. */
+export function validateRecord<E extends EntityName>(
+  entity: E,
+  value: unknown,
+): { ok: true; value: EntityMap[E] } | { ok: false; error: string } {
+  const obj = value && typeof value === 'object' ? { ...(value as Record<string, unknown>) } : value
+  if (obj && typeof obj === 'object') delete (obj as Record<string, unknown>).dirty
+  // Tombstone (rekord usunięty) zawiera tylko pola bazowe.
+  if (obj && typeof obj === 'object' && (obj as Record<string, unknown>).deleted === 1) {
+    const t = tombstoneSchema.safeParse(obj)
+    if (t.success) return { ok: true, value: t.data as unknown as EntityMap[E] }
+    return { ok: false, error: 'Nieprawidłowy rekord usunięty' }
+  }
+  const res = SCHEMAS[entity].safeParse(obj)
+  if (res.success) return { ok: true, value: res.data as EntityMap[E] }
+  const issue = res.error.issues[0]
+  return { ok: false, error: `${issue.path.join('.') || 'rekord'}: ${issue.message}` }
+}
+
+/** Pierwszy komunikat błędu (do formularzy). */
+export function firstError<E extends EntityName>(entity: E, value: unknown): string | null {
+  const r = validateRecord(entity, value)
+  return r.ok ? null : r.error
+}
