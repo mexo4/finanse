@@ -55,6 +55,10 @@ export default defineConfig({
   base,
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
+    // Identyfikator wydania (commit z GitHub Actions + data), aby łatwo sprawdzić, czy telefon ma aktualną wersję.
+    __APP_BUILD__: JSON.stringify(
+      `${(process.env.GITHUB_SHA ?? 'lokalna').slice(0, 7)} · ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`,
+    ),
   },
   plugins: [
     react(),

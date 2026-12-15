@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react'
-import { CloudOff, LogOut, RefreshCw, ShieldCheck } from 'lucide-react'
+import { CloudDownload, CloudOff, LogOut, RefreshCw, ShieldCheck } from 'lucide-react'
 import { PageHeader, syncLabel, useSync } from '../components/Layout'
 import { errorMessage, Field, useConfirm, useToast } from '../components/ui'
 import {
   clearSupabaseConfig, getSupabaseConfig, saveSupabaseConfig, validateSupabaseConfig,
 } from '../sync/client'
-import { restartSyncAfterConfigChange, signIn, signOut, signUp, syncNow } from '../sync/sync'
+import { fullResync, getSyncState, restartSyncAfterConfigChange, signIn, signOut, signUp, syncNow } from '../sync/sync'
 import { clearLocalDevice, createSnapshot } from '../db/backup'
 import { ensureSeed } from '../db/seed'
 import { db } from '../db/db'
@@ -22,6 +22,14 @@ export default function SyncPage() {
     setBusy(true)
     await syncNow()
     setBusy(false)
+  }
+
+  async function resyncAll() {
+    setBusy(true)
+    await fullResync()
+    setBusy(false)
+    const st = getSyncState()
+    if (st.status === 'idle') toast(`Pobrano ponownie dane z serwera (${st.lastPulled} rekordów).`)
   }
 
   async function logout(wipe: boolean) {
@@ -87,6 +95,16 @@ export default function SyncPage() {
             )}
           </div>
           {s.error && <div className="error-box" style={{ marginTop: 10 }}>{s.error}</div>}
+          {cfg && s.user && s.status !== 'blocked' && (
+            <div className="row wrap" style={{ marginTop: 12, gap: 10 }}>
+              <button className="btn sm" type="button" onClick={resyncAll} disabled={busy || s.status === 'syncing'} data-testid="full-resync">
+                <CloudDownload size={16} /> Pobierz wszystko ponownie
+              </button>
+              <span className="tiny faint grow" style={{ minWidth: 180 }}>
+                Gdy na tym urządzeniu brakuje operacji z innego – pobiera z serwera pełną kopię danych (bez duplikatów).
+              </span>
+            </div>
+          )}
           {s.status === 'blocked' && (
             <button className="btn danger" type="button" style={{ marginTop: 10 }} onClick={resetForOtherUser}>Usuń dane lokalne i pobierz z konta</button>
           )}
@@ -140,6 +158,9 @@ export default function SyncPage() {
           Synchronizacja działa, gdy aplikacja jest otwarta: przy starcie, po każdej zmianie, po odzyskaniu internetu i co 2 minuty.
           Zmiany wprowadzone offline są zapisywane lokalnie i wysyłane automatycznie później. Konflikty (ten sam rekord zmieniony na dwóch urządzeniach)
           rozstrzyga czas zmiany – zachowywana jest nowsza wersja.
+          <div className="tiny faint" style={{ marginTop: 8 }} data-testid="app-build">
+            Wersja aplikacji: {__APP_VERSION__} ({__APP_BUILD__})
+          </div>
         </div>
       </div>
     </>

@@ -79,7 +79,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
   }, [raw])
 
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+  // Ekrany renderujemy dopiero po pierwszym odczycie bazy – inaczej formularze
+  // (np. import wyciągu) zapamiętałyby stan początkowy z pustej listy kont.
+  return <Ctx.Provider value={value}>{value.loaded ? children : null}</Ctx.Provider>
 }
 
 export function useData(): AppData {

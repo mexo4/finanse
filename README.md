@@ -109,6 +109,17 @@ Bez Supabase aplikacja działa w pełni lokalnie (na każdym urządzeniu osobno)
 
 Klucz `anon`/`publishable` jest publiczny z założenia (trafia do kodu strony); dostęp do danych chronią logowanie i RLS.
 
+**Aktualizacja bazy:** projekty utworzone przed dodaniem szablonów i reguł wymagają jednorazowego uruchomienia
+`supabase/migrations_002_templates_rules.sql` w SQL Editorze. Bez tego serwer odrzuca szablony i reguły – aplikacja
+pokaże to na pulpicie i w **Synchronizacja**, a pozostałe dane nadal się synchronizują.
+
+**Gdy na jednym urządzeniu brakuje danych z drugiego:**
+1. Sprawdź na obu urządzeniach ekran **Synchronizacja**: czy jesteś zalogowany tym samym kontem i czy nie ma błędu.
+   Na iPhonie aplikacja z ekranu początkowego ma osobną sesję niż Safari – zaloguj się w niej.
+2. Porównaj „Wersja aplikacji” na dole tego ekranu; starszą wersję zaktualizuj (komunikat „Dostępna nowa wersja”
+   albo zamknięcie i ponowne otwarcie aplikacji).
+3. Użyj **Pobierz wszystko ponownie** – aplikacja pobierze pełną kopię danych z serwera (bez duplikatów).
+
 ## Publikacja na GitHub Pages – krok po kroku
 
 1. Utwórz repozytorium na GitHubie (może być prywatne przy planie, który na to pozwala; w darmowym planie Pages wymaga publicznego

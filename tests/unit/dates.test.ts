@@ -38,3 +38,35 @@ describe('daty w strefie Europe/Warsaw', () => {
     expect(isValidISODate('2026-1-01')).toBe(false)
   })
 })
+
+describe('okres względem dzisiejszej daty', () => {
+  it('przesunięcie i zakres dla każdego rodzaju okresu', async () => {
+    const { periodOffset, rangeAt, rangeFor } = await import('../../src/lib/dates')
+    const today = '2026-12-15' // wtorek
+    expect(rangeAt('week', today, 0)).toEqual({ from: '2026-12-14', to: '2026-12-20' })
+    expect(rangeAt('week', today, -1)).toEqual({ from: '2026-12-07', to: '2026-12-13' })
+    expect(periodOffset('week', { from: '2026-12-07', to: '2026-12-13' }, today)).toBe(-1)
+    expect(periodOffset('month', rangeFor('month', '2026-01-20'), today)).toBe(-11)
+    expect(rangeAt('month', today, -11)).toEqual({ from: '2026-01-01', to: '2026-01-31' })
+    expect(periodOffset('year', rangeFor('year', '2028-03-01'), today)).toBe(2)
+    expect(periodOffset('day', { from: '2026-12-16', to: '2026-12-16' }, today)).toBe(1)
+  })
+
+  it('zapamiętany „ten tydzień” przechodzi na kolejny tydzień', async () => {
+    const { parseStoredPeriod, resolvePeriod, toStoredPeriod } = await import('../../src/state/prefs')
+    // Zapis z niedzieli 13 grudnia (bieżący tydzień: 7–13 grudnia)
+    const saved = toStoredPeriod({ kind: 'week', range: { from: '2026-12-07', to: '2026-12-13' } }, '2026-12-13')
+    expect(saved).toEqual({ kind: 'week', offset: 0 })
+    const p = parseStoredPeriod(JSON.stringify(saved))!
+    // Wtorek 15 grudnia: pokazujemy nowy tydzień
+    expect(resolvePeriod(p, '2026-12-15').range).toEqual({ from: '2026-12-14', to: '2026-12-20' })
+    // Stary format z konkretnymi datami traktujemy jako bieżący okres
+    const old = parseStoredPeriod(JSON.stringify({ kind: 'week', range: { from: '2026-12-07', to: '2026-12-13' } }))!
+    expect(resolvePeriod(old, '2026-12-15').range.from).toBe('2026-12-14')
+    // Własny zakres pozostaje bez zmian
+    const custom = parseStoredPeriod(JSON.stringify({ kind: 'custom', range: { from: '2026-11-01', to: '2026-11-05' } }))!
+    expect(resolvePeriod(custom, '2026-12-15').range).toEqual({ from: '2026-11-01', to: '2026-11-05' })
+    expect(parseStoredPeriod('{"kind":"custom","range":{"from":"x","to":"y"}}')).toBeNull()
+    expect(parseStoredPeriod('nie json')).toBeNull()
+  })
+})

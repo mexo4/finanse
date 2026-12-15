@@ -62,48 +62,99 @@ export async function countPending(): Promise<number> {
 const PUSH_BATCH = 200
 const PULL_PAGE = 1000
 
-async function pushAll(client: SupabaseClient): Promise<{ pushed: number; conflicts: number }> {
-  let pushed = 0
-  let conflicts = 0
+/** Błędy, przy których nie ma sensu wysyłać kolejnych paczek (brak sieci, sesja, brak bazy). */
+function isFatalPushError(msg: string): boolean {
+  return /Failed to fetch|NetworkError|Load failed|fetch failed|JWT|token|not authenticated|does not exist|permission denied/i.test(msg)
+}
+
+interface PushResult {
+  pushed: number
+  conflicts: number
+  /** Rekordy odrzucone przez serwer – zostają lokalnie i są ponawiane przy kolejnej synchronizacji */
+  failed: number
+  failures: string[]
+}
+
+async function pushAll(client: SupabaseClient): Promise<PushResult> {
+  const res: PushResult = { pushed: 0, conflicts: 0, failed: 0, failures: [] }
   for (const name of ENTITY_NAMES) {
     const table = db.table(name)
     const dirty = (await table.where('dirty').equals(1).toArray()) as (AnyRecord & { dirty?: 0 | 1 })[]
     for (let i = 0; i < dirty.length; i += PUSH_BATCH) {
-      const batch = dirty.slice(i, i + PUSH_BATCH)
-      const sent = new Map(batch.map((r) => [r.id, r.updatedAt]))
-      const { data, error } = await client.rpc('sync_push', { items: batch.map((r) => toRemote(name, r)) })
-      if (error) throw new Error(`Wysyłanie (${name}): ${error.message}`)
-      const rows = (data ?? []) as RemoteRow[]
-      await db.transaction('rw', table, async () => {
-        for (const row of rows) {
-          const serverUpdated = Number(row.updated_at)
-          const local = (await table.get(row.id)) as (AnyRecord & { dirty?: 0 | 1 }) | undefined
-          if (!local) continue
-          if (serverUpdated === sent.get(row.id) && local.updatedAt === serverUpdated) {
-            // Serwer przyjął naszą wersję i lokalnie nic się w międzyczasie nie zmieniło.
-            await table.update(row.id, { dirty: 0 })
-            pushed++
-          } else if (serverUpdated > local.updatedAt) {
-            // Serwer ma nowszą wersję (zmiana z innego urządzenia) – przyjmujemy ją.
-            const v = validateRecord(name, row.data)
-            if (v.ok) {
-              await table.put({ ...v.value, dirty: 0 })
-              conflicts++
-            }
-          }
-        }
-      })
+      await pushBatch(client, name, dirty.slice(i, i + PUSH_BATCH), res)
     }
   }
-  return { pushed, conflicts }
+  return res
 }
 
-async function pullAll(client: SupabaseClient): Promise<{ pulled: number; conflicts: number }> {
+/**
+ * Wysyła paczkę. Gdy serwer ją odrzuci, dzieli ją na mniejsze części, aby jeden
+ * problematyczny rekord (albo encja nieznana starszej wersji bazy) nie blokował
+ * wysłania pozostałych zmian ani pobrania danych z innych urządzeń.
+ */
+async function pushBatch(
+  client: SupabaseClient,
+  name: EntityName,
+  batch: (AnyRecord & { dirty?: 0 | 1 })[],
+  res: PushResult,
+): Promise<void> {
+  const table = db.table(name)
+  const sent = new Map(batch.map((r) => [r.id, r.updatedAt]))
+  const { data, error } = await client.rpc('sync_push', { items: batch.map((r) => toRemote(name, r)) })
+  if (error) {
+    const msg = error.message
+    if (isFatalPushError(msg)) throw new Error(`Wysyłanie (${name}): ${msg}`)
+    if (batch.length > 1) {
+      const half = Math.ceil(batch.length / 2)
+      await pushBatch(client, name, batch.slice(0, half), res)
+      await pushBatch(client, name, batch.slice(half), res)
+      return
+    }
+    res.failed++
+    if (res.failures.length < 3) res.failures.push(`${ENTITY_LABELS_PL[name]}: ${msg}`)
+    console.warn('[sync] serwer odrzucił rekord', name, batch[0]?.id, msg)
+    return
+  }
+  const rows = (data ?? []) as RemoteRow[]
+  await db.transaction('rw', table, async () => {
+    for (const row of rows) {
+      const serverUpdated = Number(row.updated_at)
+      const local = (await table.get(row.id)) as (AnyRecord & { dirty?: 0 | 1 }) | undefined
+      if (!local) continue
+      if (serverUpdated === sent.get(row.id) && local.updatedAt === serverUpdated) {
+        // Serwer przyjął naszą wersję i lokalnie nic się w międzyczasie nie zmieniło.
+        await table.update(row.id, { dirty: 0 })
+        res.pushed++
+      } else if (serverUpdated > local.updatedAt) {
+        // Serwer ma nowszą wersję (zmiana z innego urządzenia) – przyjmujemy ją.
+        const v = validateRecord(name, row.data)
+        if (v.ok) {
+          await table.put({ ...v.value, dirty: 0 })
+          res.conflicts++
+        }
+      }
+    }
+  })
+}
+
+const ENTITY_LABELS_PL: Record<EntityName, string> = {
+  accounts: 'konta',
+  categories: 'kategorie',
+  transactions: 'operacje',
+  recurring: 'płatności cykliczne',
+  budgets: 'budżety',
+  settings: 'ustawienia',
+  templates: 'szablony',
+  rules: 'reguły',
+}
+
+async function pullAll(client: SupabaseClient): Promise<{ pulled: number; conflicts: number; skipped: number }> {
   const cursor = await getMeta<string | null>('pullCursor', null)
   const since = cursorWithOverlap(cursor)
   let maxCursor = cursor
   let pulled = 0
   let conflicts = 0
+  let skipped = 0
   for (let offset = 0; ; offset += PULL_PAGE) {
     const { data, error } = await client
       .from('records')
@@ -130,6 +181,7 @@ async function pullAll(client: SupabaseClient): Promise<{ pulled: number; confli
           const v = validateRecord(name, row.data)
           if (!v.ok) {
             console.warn('[sync] pominięto nieprawidłowy rekord', name, row.id, v.error)
+            skipped++
             continue
           }
           const local = (await table.get(row.id)) as (AnyRecord & { dirty?: 0 | 1 }) | undefined
@@ -147,8 +199,10 @@ async function pullAll(client: SupabaseClient): Promise<{ pulled: number; confli
     }
     if (rows.length < PULL_PAGE) break
   }
-  if (maxCursor && maxCursor !== cursor) await setMeta('pullCursor', maxCursor)
-  return { pulled, conflicts }
+  // Gdy jakiś rekord był nieczytelny (np. z nowszej wersji aplikacji), nie przesuwamy kursora –
+  // po aktualizacji aplikacji zostanie pobrany ponownie.
+  if (skipped === 0 && maxCursor && maxCursor !== cursor) await setMeta('pullCursor', maxCursor)
+  return { pulled, conflicts, skipped }
 }
 
 let inFlight: Promise<void> | null = null
@@ -206,18 +260,30 @@ async function runOnce(): Promise<void> {
     const p2 = await pullAll(client)
     // Po pobraniu danych z innych urządzeń rozliczamy płatności cykliczne i wysyłamy wynik.
     const created = await processRecurring()
-    let p3 = { pushed: 0, conflicts: 0 }
-    if (created > 0 || (await countPending()) > 0) p3 = await pushAll(client)
+    let p3: PushResult = { pushed: 0, conflicts: 0, failed: 0, failures: [] }
+    if (created > 0 || (await countPending()) > p1.failed) p3 = await pushAll(client)
     const now = Date.now()
     await setMeta('lastSyncAt', now)
+    const failed = p3.failed || p1.failed
+    const problems: string[] = []
+    if (failed > 0) {
+      problems.push(
+        `Serwer odrzucił ${failed} ${failed === 1 ? 'rekord' : 'rekordów'} (zostają na tym urządzeniu i będą wysyłane ponownie). ` +
+          (p3.failures[0] ?? p1.failures[0] ?? ''),
+      )
+      if ([...p1.failures, ...p3.failures].some((f) => /check constraint|violates/i.test(f)))
+        problems.push('Baza Supabase wymaga aktualizacji – uruchom skrypt supabase/migrations_002_templates_rules.sql.')
+    }
+    if (p2.skipped > 0)
+      problems.push(`Pominięto ${p2.skipped} nieczytelnych rekordów z serwera – zaktualizuj aplikację na tym urządzeniu.`)
     setState({
-      status: 'idle',
+      status: problems.length ? 'error' : 'idle',
       lastSyncAt: now,
       pending: await countPending(),
       lastConflicts: p1.conflicts + p2.conflicts + p3.conflicts,
       lastPushed: p1.pushed + p3.pushed,
       lastPulled: p2.pulled,
-      error: null,
+      error: problems.length ? problems.join(' ') : null,
     })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
@@ -228,6 +294,16 @@ async function runOnce(): Promise<void> {
       pending: await countPending(),
     })
   }
+}
+
+/**
+ * Pełna synchronizacja: zapomina kursor pobierania i pobiera z serwera wszystkie rekordy
+ * (scalanie jest idempotentne, więc nic się nie zduplikuje). Lokalne niewysłane zmiany
+ * są wysyłane jak zwykle.
+ */
+export async function fullResync(): Promise<void> {
+  await setMeta('pullCursor', null)
+  await syncNow()
 }
 
 function humanizeError(msg: string): string {

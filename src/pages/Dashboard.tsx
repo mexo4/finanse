@@ -1,22 +1,24 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowDownRight, ArrowUpRight, Coins, Inbox, Scale } from 'lucide-react'
-import { PageHeader } from '../components/Layout'
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check, ChevronDown, ChevronRight, Coins, Eye, EyeOff, Inbox, Layers, Scale } from 'lucide-react'
+import { PageHeader, useSync } from '../components/Layout'
 import { PeriodPicker } from '../components/PeriodPicker'
 import { CategoryDonut, TimeBars } from '../components/Charts'
 import { GroupedTxList } from '../components/TxList'
 import { DueConfirmations, UpcomingPayments } from '../components/RecurringWidgets'
-import { Empty, Money } from '../components/ui'
+import { CatIcon, Empty, Modal, Money, Switch } from '../components/ui'
 import { useTxEditor } from '../components/TxEditor'
 import { useData } from '../state/data'
-import { usePeriod } from '../state/prefs'
+import { useDashboardScope, useHideBalance, usePeriod, useToday } from '../state/prefs'
 import { byCategory, periodSummary, sortTransactions, timeSeries, totalBalance } from '../lib/finance'
 import { budgetStatuses } from '../lib/budgets'
-import { monthKey, todayISO } from '../lib/dates'
+import { monthKey } from '../lib/dates'
 import { formatPercent } from '../lib/money'
 import { txLink } from '../lib/links'
 import { InstallHint } from '../components/InstallHint'
 import { QuickAddCard } from '../components/QuickAdd'
+import type { Account } from '../db/types'
+import { getSupabaseConfig } from '../sync/client'
 
 export default function Dashboard() {
   const data = useData()
@@ -26,14 +28,27 @@ export default function Dashboard() {
   const { openNew } = useTxEditor()
   const ctx = { accounts, categories, fx }
   const { range } = period
+  const today = useToday()
+  const [scope, setScope] = useDashboardScope()
+  const [hidden, setHidden] = useHideBalance()
+  const [picker, setPicker] = useState(false)
+  // Wybrane konto (gdy zostało usunięte albo zarchiwizowane – wracamy do sumy).
+  const scopeAcc = scope === 'sum' ? undefined : accounts.find((a) => a.id === scope && !a.archived && a.deleted !== 1)
+  const accFilter = useMemo(() => (scopeAcc ? [scopeAcc.id] : undefined), [scopeAcc])
 
   const total = useMemo(() => totalBalance(accounts, balances, fx, { onlyIncluded: true }), [accounts, balances, fx])
   const all = useMemo(() => totalBalance(accounts, balances, fx), [accounts, balances, fx])
-  const summary = useMemo(() => periodSummary(transactions, range, ctx), [transactions, range, accounts, categories, fx])
-  const series = useMemo(() => timeSeries(transactions, range, ctx), [transactions, range, accounts, categories, fx])
-  const slices = useMemo(() => byCategory(transactions, 'expense', range, ctx), [transactions, range, accounts, categories, fx])
-  const recent = useMemo(() => sortTransactions(transactions).slice(0, 8), [transactions])
-  const month = monthKey(todayISO())
+  const summary = useMemo(() => periodSummary(transactions, range, ctx, accFilter), [transactions, range, accounts, categories, fx, accFilter]) // eslint-disable-line react-hooks/exhaustive-deps
+  const series = useMemo(() => timeSeries(transactions, range, ctx, { accountIds: accFilter }), [transactions, range, accounts, categories, fx, accFilter]) // eslint-disable-line react-hooks/exhaustive-deps
+  const slices = useMemo(() => byCategory(transactions, 'expense', range, ctx, { accountIds: accFilter }), [transactions, range, accounts, categories, fx, accFilter]) // eslint-disable-line react-hooks/exhaustive-deps
+  const recent = useMemo(
+    () =>
+      sortTransactions(
+        scopeAcc ? transactions.filter((t) => t.accountId === scopeAcc.id || t.toAccountId === scopeAcc.id) : transactions,
+      ).slice(0, 8),
+    [transactions, scopeAcc],
+  )
+  const month = monthKey(today)
   const budgetList = useMemo(
     () => budgetStatuses(budgets, month, transactions, categories, accounts, fx).slice(0, 4),
     [budgets, month, transactions, categories, accounts, fx],
@@ -51,31 +66,69 @@ export default function Dashboard() {
           Wyświetlasz <b>dane demonstracyjne</b>. Możesz je usunąć w Ustawieniach → Dane.
         </div>
       )}
+      <SyncWarning />
       <PeriodPicker value={period} onChange={setPeriod} />
 
       <div className="dash-grid">
-        <Link to="/konta" className="card hero span-5" style={{ color: 'inherit' }} data-testid="total-balance">
-          <div className="label">Saldo kont</div>
-          <div className="big"><Money value={total.total} currency={fx.baseCurrency} /></div>
-          <div className="row small muted">
-            <Coins size={15} />
-            <span>Wszystkie konta: <Money value={all.total} currency={fx.baseCurrency} /></span>
+        <div className="card hero span-5" data-testid="total-balance">
+          <div className="row between">
+            <button
+              type="button"
+              className="scope-btn"
+              onClick={() => setPicker(true)}
+              aria-haspopup="dialog"
+              aria-label={`Widok salda: ${scopeAcc ? scopeAcc.name : 'Suma'}. Zmień`}
+              data-testid="balance-scope"
+            >
+              {scopeAcc ? <CatIcon icon={scopeAcc.icon} color={scopeAcc.color} size={22} /> : <Layers size={16} />}
+              <span className="ellipsis">{scopeAcc ? scopeAcc.name : 'Suma'}</span>
+              <ChevronDown size={16} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={hidden ? 'Pokaż saldo' : 'Ukryj saldo'}
+              aria-pressed={hidden}
+              onClick={() => setHidden(!hidden)}
+              data-testid="toggle-balance"
+            >
+              {hidden ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
           </div>
-          {total.missingRates.length > 0 && (
+          <Link
+            to={scopeAcc ? `/konta/${scopeAcc.id}` : '/konta'}
+            className="big hero-amount"
+            data-testid="hero-amount"
+            aria-label={hidden ? 'Saldo ukryte – przejdź do kont' : undefined}
+          >
+            {hidden ? (
+              <span className="masked">••••••</span>
+            ) : scopeAcc ? (
+              <Money value={balances.get(scopeAcc.id) ?? 0} currency={scopeAcc.currency} color={(balances.get(scopeAcc.id) ?? 0) < 0 ? 'neg' : 'none'} />
+            ) : (
+              <Money value={total.total} currency={fx.baseCurrency} />
+            )}
+          </Link>
+          <Link to="/konta" className="row small muted" style={{ color: 'inherit' }} data-testid="all-accounts">
+            <Coins size={15} />
+            <span>Wszystkie konta: {hidden ? '•••' : <Money value={all.total} currency={fx.baseCurrency} />}</span>
+            <ChevronRight size={14} />
+          </Link>
+          {!scopeAcc && total.missingRates.length > 0 && (
             <div className="tiny neg" style={{ marginTop: 6 }}>Brak kursu dla: {total.missingRates.join(', ')} – uzupełnij w Ustawieniach.</div>
           )}
-        </Link>
+        </div>
 
         <div className="grid-3 span-7" style={{ alignContent: 'stretch' }}>
-          <button type="button" className="stat" onClick={() => nav(txLink({ range, type: 'income' }))} data-testid="stat-income">
+          <button type="button" className="stat" onClick={() => nav(txLink({ range, type: 'income', acc: scopeAcc?.id }))} data-testid="stat-income">
             <span className="k"><ArrowUpRight size={14} className="pos" /> Przychody</span>
             <span className="v pos"><Money value={summary.income} currency={fx.baseCurrency} /></span>
           </button>
-          <button type="button" className="stat" onClick={() => nav(txLink({ range, type: 'expense' }))} data-testid="stat-expense">
+          <button type="button" className="stat" onClick={() => nav(txLink({ range, type: 'expense', acc: scopeAcc?.id }))} data-testid="stat-expense">
             <span className="k"><ArrowDownRight size={14} className="neg" /> Wydatki</span>
             <span className="v neg"><Money value={summary.expense} currency={fx.baseCurrency} /></span>
           </button>
-          <button type="button" className="stat" onClick={() => nav(txLink({ range }))} data-testid="stat-net">
+          <button type="button" className="stat" onClick={() => nav(txLink({ range, acc: scopeAcc?.id }))} data-testid="stat-net">
             <span className="k"><Scale size={14} /> Bilans</span>
             <span className="v"><Money value={summary.net} currency={fx.baseCurrency} sign="always" color="auto" /></span>
           </button>
@@ -87,7 +140,7 @@ export default function Dashboard() {
 
         <div className="card span-7">
           <div className="card-head">
-            <h2>Wydatki w czasie</h2>
+            <h2>Wydatki w czasie{scopeAcc && <span className="muted small"> · {scopeAcc.name}</span>}</h2>
             <Link className="link" to="/raporty">Raporty</Link>
           </div>
           {summary.expense === 0 ? (
@@ -100,14 +153,14 @@ export default function Dashboard() {
               series={['expense']}
               currency={fx.baseCurrency}
               ariaLabel="Wydatki w czasie"
-              onSelect={(p) => nav(txLink({ range: { from: p.from, to: p.to }, type: 'expense' }))}
+              onSelect={(p) => nav(txLink({ range: { from: p.from, to: p.to }, type: 'expense', acc: scopeAcc?.id }))}
             />
           )}
         </div>
 
         <div className="card span-5">
           <div className="card-head">
-            <h2>Wydatki według kategorii</h2>
+            <h2>Wydatki według kategorii{scopeAcc && <span className="muted small"> · {scopeAcc.name}</span>}</h2>
           </div>
           {slices.length === 0 ? (
             <p className="muted small">Brak danych w wybranym okresie.</p>
@@ -118,7 +171,7 @@ export default function Dashboard() {
               currency={fx.baseCurrency}
               centerLabel="Wydatki"
               maxRows={6}
-              onSelect={(s) => nav(txLink({ range, type: 'expense', cat: s.categoryId === '__none' ? undefined : s.categoryId }))}
+              onSelect={(s) => nav(txLink({ range, type: 'expense', acc: scopeAcc?.id, cat: s.categoryId === '__none' ? undefined : s.categoryId }))}
             />
           )}
         </div>
@@ -135,7 +188,7 @@ export default function Dashboard() {
               </Empty>
             </div>
           ) : (
-            <GroupedTxList txs={recent} />
+            <GroupedTxList txs={recent} contextAccountId={scopeAcc?.id} />
           )}
         </div>
 
@@ -168,6 +221,105 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+      {picker && (
+        <ScopePicker
+          accounts={accounts}
+          balances={balances}
+          includedTotal={total.total}
+          baseCurrency={fx.baseCurrency}
+          value={scopeAcc ? scopeAcc.id : 'sum'}
+          hidden={hidden}
+          onHidden={setHidden}
+          onPick={(v) => {
+            setScope(v)
+            setPicker(false)
+          }}
+          onClose={() => setPicker(false)}
+        />
+      )}
     </>
+  )
+}
+
+/** Okno „Wybierz konto”: suma kont wliczanych do salda albo pojedyncze konto. */
+function ScopePicker({
+  accounts, balances, includedTotal, baseCurrency, value, hidden, onHidden, onPick, onClose,
+}: {
+  accounts: Account[]
+  balances: Map<string, number>
+  includedTotal: number
+  baseCurrency: string
+  value: string
+  hidden: boolean
+  onHidden: (v: boolean) => void
+  onPick: (v: string) => void
+  onClose: () => void
+}) {
+  const active = accounts.filter((a) => !a.archived && a.deleted !== 1)
+  return (
+    <Modal title="Wybierz konto" onClose={onClose}>
+      <div className="scope-list" role="radiogroup" aria-label="Widok salda na pulpicie">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={value === 'sum'}
+          className={`scope-item ${value === 'sum' ? 'on' : ''}`}
+          onClick={() => onPick('sum')}
+          data-testid="scope-sum"
+        >
+          <span className="scope-icon"><Layers size={20} /></span>
+          <span className="grow">
+            <span className="name">Suma</span>
+            <span className="tiny faint">Konta wliczane do salda</span>
+          </span>
+          <span className="bal">{hidden ? '•••' : <Money value={includedTotal} currency={baseCurrency} />}</span>
+          {value === 'sum' && <Check size={18} className="accent" />}
+        </button>
+        {active.map((a) => {
+          const bal = balances.get(a.id) ?? 0
+          return (
+            <button
+              key={a.id}
+              type="button"
+              role="radio"
+              aria-checked={value === a.id}
+              className={`scope-item ${value === a.id ? 'on' : ''}`}
+              onClick={() => onPick(a.id)}
+              data-testid="scope-account"
+            >
+              <CatIcon icon={a.icon} color={a.color} size={36} />
+              <span className="grow">
+                <span className="name ellipsis">{a.name}</span>
+                {!a.includeInTotal && <span className="tiny faint">Nie wliczane do sumy</span>}
+              </span>
+              <span className="bal">{hidden ? '•••' : <Money value={bal} currency={a.currency} color={bal < 0 ? 'neg' : 'none'} />}</span>
+              {value === a.id && <Check size={18} className="accent" />}
+            </button>
+          )
+        })}
+      </div>
+      <label className="setting-row scope-hide">
+        <span className="grow">Ukryj saldo na pulpicie</span>
+        <Switch checked={hidden} onChange={onHidden} label="Ukryj saldo na pulpicie" />
+      </label>
+    </Modal>
+  )
+}
+
+/** Widoczne ostrzeżenie, gdy synchronizacja nie działa – inaczej brak danych z innego urządzenia byłby niezrozumiały. */
+function SyncWarning() {
+  const s = useSync()
+  if (!getSupabaseConfig()) return null
+  let text: string | null = null
+  if (s.status === 'signed-out') text = 'Nie jesteś zalogowany na tym urządzeniu – operacje z innych urządzeń nie są pobierane.'
+  else if (s.status === 'error') text = s.error ?? 'Błąd synchronizacji.'
+  else if (s.status === 'blocked') text = 'Synchronizacja wstrzymana: dane na urządzeniu należą do innego konta.'
+  if (!text) return null
+  return (
+    <Link to="/synchronizacja" className="banner warn-box sync-warning" data-testid="sync-warning">
+      <AlertTriangle size={18} />
+      <span className="grow">{text}</span>
+      <ChevronRight size={16} />
+    </Link>
   )
 }

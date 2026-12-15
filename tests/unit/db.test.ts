@@ -7,7 +7,7 @@ import { ensureSeed } from '../../src/db/seed'
 import { processRecurring } from '../../src/db/recurringRunner'
 import { clearLocalDevice, exportAll, importBackup, parseBackup, wipeAllData } from '../../src/db/backup'
 import { accountBalance } from '../../src/lib/finance'
-import type { Account } from '../../src/db/types'
+import type { Account, Transaction } from '../../src/db/types'
 
 async function reset() {
   await clearLocalDevice()
@@ -221,12 +221,21 @@ describe('eksport i import kopii zapasowej', () => {
 interface Row { id: string; entity: string; data: unknown; updated_at: number; deleted: boolean; server_updated_at: string }
 const server = new Map<string, Row>()
 let tick = 0
+/** Encje odrzucane przez serwer (jak stara baza bez migracji 002) */
+const rejectEntities = new Set<string>()
+let rpcError: string | null = null
+let rpcCalls = 0
 const fakeClient = {
   auth: {
     getSession: async () => ({ data: { session: { user: { id: 'user-1', email: 'a@b.c' } } } }),
     onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
   },
   rpc: async (_name: string, { items }: { items: Row[] }) => {
+    rpcCalls++
+    if (rpcError) return { data: null, error: { message: rpcError } }
+    // Postgres odrzuca całą instrukcję INSERT, gdy choć jeden wiersz łamie ograniczenie.
+    if (items.some((it) => rejectEntities.has(it.entity)))
+      return { data: null, error: { message: 'new row for relation "records" violates check constraint "records_entity_check"' } }
     for (const it of items) {
       const key = `${it.entity}|${it.id}`
       const cur = server.get(key)
@@ -258,7 +267,71 @@ vi.mock('../../src/sync/client', () => ({
 describe('synchronizacja (symulowany serwer)', () => {
   beforeEach(async () => {
     server.clear()
+    rejectEntities.clear()
+    rpcError = null
+    rpcCalls = 0
     await reset()
+  })
+
+  it('odrzucony rekord nie blokuje wysyłania innych zmian ani pobierania danych z innych urządzeń', async () => {
+    const { syncNow, getSyncState } = await import('../../src/sync/sync')
+    const acc = await makeAccount('Wspólne', 0)
+    await syncNow()
+    // Zmiana z "telefonu" czeka na serwerze
+    const phoneTx: Transaction = {
+      ...baseTx, id: 'tx_phone', type: 'expense', amount: 299, accountId: acc.id, title: 'Z telefonu',
+      createdAt: Date.now(), updatedAt: Date.now(), deleted: 0,
+    } as Transaction
+    server.set(`transactions|tx_phone`, {
+      id: 'tx_phone', entity: 'transactions', data: phoneTx, updated_at: phoneTx.updatedAt, deleted: false,
+      server_updated_at: new Date(Date.UTC(2026, 0, 1) + ++tick * 1000).toISOString(),
+    })
+    // Komputer: nowa operacja + szablon, którego stara baza nie przyjmuje
+    rejectEntities.add('templates')
+    const t = await saveTransaction({ ...baseTx, type: 'expense', amount: 800, accountId: acc.id, title: 'Z komputera' })
+    const tpl = await saveRecord('templates', {
+      name: 'Bus', type: 'expense', amount: 800, accountId: null, toAccountId: null, categoryId: null, title: '', note: '', tags: [], sortOrder: 0,
+    })
+    await syncNow()
+    expect(server.get(`transactions|${t.id}`)).toBeTruthy()
+    expect((await db.transactions.get('tx_phone'))?.title).toBe('Z telefonu')
+    expect((await db.templates.get(tpl.id))?.dirty).toBe(1)
+    expect(getSyncState().status).toBe('error')
+    expect(getSyncState().error).toContain('migrations_002')
+    // Po aktualizacji bazy szablon zostaje wysłany automatycznie
+    rejectEntities.clear()
+    await syncNow()
+    expect(server.get(`templates|${tpl.id}`)).toBeTruthy()
+    expect(getSyncState().status).toBe('idle')
+    expect(getSyncState().pending).toBe(0)
+  })
+
+  it('brak sieci przerywa synchronizację bez wielokrotnych prób', async () => {
+    const { syncNow, getSyncState } = await import('../../src/sync/sync')
+    const acc = await makeAccount('Konto', 0)
+    for (let i = 0; i < 5; i++) await saveTransaction({ ...baseTx, type: 'expense', amount: 100 + i, accountId: acc.id })
+    rpcError = 'TypeError: Failed to fetch'
+    await syncNow()
+    expect(rpcCalls).toBe(1)
+    expect(getSyncState().status).toBe('error')
+    expect(getSyncState().error).toContain('Brak połączenia')
+    expect(getSyncState().pending).toBeGreaterThanOrEqual(6)
+  })
+
+  it('pełna synchronizacja pobiera ponownie rekordy sprzed kursora', async () => {
+    const { syncNow, fullResync } = await import('../../src/sync/sync')
+    const acc = await makeAccount('Konto', 0)
+    const t = await saveTransaction({ ...baseTx, type: 'expense', amount: 100, accountId: acc.id })
+    await syncNow()
+    tick += 600 // późniejsze zmiany: dalej niż 2-minutowa zakładka kursora
+    for (let i = 0; i < 3; i++) await saveTransaction({ ...baseTx, type: 'expense', amount: 1, accountId: acc.id })
+    await syncNow()
+    // Rekord zniknął lokalnie (np. dawny błąd), a kursor jest już daleko za nim
+    await db.transactions.delete(t.id)
+    await syncNow()
+    expect(await db.transactions.get(t.id)).toBeUndefined()
+    await fullResync()
+    expect((await db.transactions.get(t.id))?.amount).toBe(100)
   })
 
   it('dane z urządzenia A pojawiają się na urządzeniu B', async () => {

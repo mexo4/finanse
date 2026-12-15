@@ -167,6 +167,33 @@ export function rangeFor(kind: Exclude<PeriodKind, 'custom'>, anchor: ISODate): 
   }
 }
 
+/**
+ * O ile okresów zakres `r` jest przesunięty względem okresu zawierającego `today`
+ * (0 = bieżący, -1 = poprzedni, 1 = następny).
+ */
+export function periodOffset(kind: Exclude<PeriodKind, 'custom'>, r: DateRange, today: ISODate): number {
+  const cur = rangeFor(kind, today)
+  switch (kind) {
+    case 'day':
+      return diffDays(cur.from, r.from)
+    case 'week':
+      return Math.round(diffDays(cur.from, startOfWeek(r.from)) / 7)
+    case 'month': {
+      const a = parseISO(cur.from)
+      const b = parseISO(r.from)
+      return (b.y - a.y) * 12 + (b.m - a.m)
+    }
+    case 'year':
+      return parseISO(r.from).y - parseISO(cur.from).y
+  }
+}
+
+/** Zakres okresu przesuniętego o `offset` względem okresu zawierającego `today`. */
+export function rangeAt(kind: Exclude<PeriodKind, 'custom'>, today: ISODate, offset: number): DateRange {
+  const cur = rangeFor(kind, today)
+  return offset === 0 ? cur : shiftRange(kind, cur, offset)
+}
+
 /** Liczba dni w zakresie (włącznie z oboma końcami). */
 export function rangeLength(r: DateRange): number {
   return diffDays(r.from, r.to) + 1

@@ -138,8 +138,9 @@ test('płatność cykliczna nie tworzy duplikatów', async ({ page }) => {
   await dlg.getByTestId('recurring-save').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await goto(page, '/transakcje')
-  const count = await page.getByTestId('tx-row').filter({ hasText: 'Abonament testowy' }).count()
-  expect(count).toBeGreaterThanOrEqual(3)
+  const rows = page.getByTestId('tx-row').filter({ hasText: 'Abonament testowy' })
+  await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(3)
+  const count = await rows.count()
   // Wielokrotne przeładowanie aplikacji nie dubluje operacji
   await page.reload()
   await page.reload()
@@ -320,6 +321,66 @@ test('ekran Zaawansowane: prognoza, wykrywanie i zbiorcza zmiana kategorii', asy
   await expect(page.getByText('Przeniesiono 2 operacji')).toBeVisible()
   await goto(page, '/transakcje')
   await expect(page.getByTestId('tx-row').filter({ hasText: 'Edukacja' })).toHaveCount(2)
+})
+
+test('pulpit: wybór „Suma” lub jednego konta, ukrycie salda i bieżący okres', async ({ page }) => {
+  await fresh(page)
+  await goto(page, '/konta')
+  await page.getByTestId('add-account').click()
+  await page.getByTestId('account-name').fill('Alior')
+  await page.getByTestId('account-opening').fill('0')
+  await page.getByTestId('account-save').click()
+  await addTx(page, { type: 'Przychód', amount: '50', account: 'Alior (PLN)', category: 'Kieszonkowe' })
+  await addTx(page, { type: 'Wydatek', amount: '20', account: 'Główne (PLN)', category: 'Transport', title: 'Bus' })
+
+  await goto(page, '/')
+  const hero = page.getByTestId('hero-amount')
+  await expect(page.getByTestId('balance-scope')).toContainText('Suma')
+  expect(norm(await hero.textContent())).toBe('30,00zł')
+  expect(norm(await page.getByTestId('stat-expense').locator('.v').textContent())).toBe('20,00zł')
+
+  // Wybór pojedynczego konta: saldo, statystyki i lista dotyczą tylko jego
+  await page.getByTestId('balance-scope').click()
+  const dlg = page.getByRole('dialog', { name: 'Wybierz konto' })
+  await expect(dlg).toBeVisible()
+  await dlg.getByTestId('scope-account').filter({ hasText: 'Alior' }).click()
+  await expect(dlg).toHaveCount(0)
+  await expect(page.getByTestId('balance-scope')).toContainText('Alior')
+  expect(norm(await hero.textContent())).toBe('50,00zł')
+  expect(norm(await page.getByTestId('stat-income').locator('.v').textContent())).toBe('50,00zł')
+  expect(norm(await page.getByTestId('stat-expense').locator('.v').textContent())).toBe('0,00zł')
+  await expect(page.getByTestId('tx-row').filter({ hasText: 'Bus' })).toHaveCount(0)
+  // Linia „Wszystkie konta” zostaje
+  expect(norm(await page.getByTestId('all-accounts').textContent())).toContain('30,00zł')
+
+  // Wybór jest zapamiętany po ponownym otwarciu
+  await page.reload()
+  await expect(page.getByTestId('balance-scope')).toContainText('Alior')
+
+  // Ukrycie salda
+  await page.getByTestId('toggle-balance').click()
+  await expect(hero).toContainText('••••••')
+  await expect(hero).not.toContainText('50,00')
+  await page.getByTestId('toggle-balance').click()
+  expect(norm(await hero.textContent())).toBe('50,00zł')
+
+  // Powrót do sumy
+  await page.getByTestId('balance-scope').click()
+  await page.getByTestId('scope-sum').click()
+  expect(norm(await hero.textContent())).toBe('30,00zł')
+
+  // Zakres zapamiętany w starym formacie (konkretne daty sprzed tygodnia) nie „przykleja się” –
+  // pulpit pokazuje bieżący tydzień.
+  await page.evaluate(() =>
+    sessionStorage.setItem('finanse.period.dashboard', JSON.stringify({ kind: 'week', range: { from: '2020-01-06', to: '2020-01-12' } })),
+  )
+  await page.reload()
+  await expect(page.getByTestId('period-label')).toHaveText('Ten tydzień')
+  expect(norm(await page.getByTestId('stat-expense').locator('.v').textContent())).toBe('20,00zł')
+  // Poprzedni tydzień jest zapamiętywany jako przesunięcie, nie jako daty
+  await page.getByRole('button', { name: 'Poprzedni okres' }).click()
+  await expect(page.getByTestId('period-label')).toHaveText('Poprzedni tydzień')
+  expect(await page.evaluate(() => sessionStorage.getItem('finanse.period.dashboard'))).toBe('{"kind":"week","offset":-1}')
 })
 
 test('brak konfiguracji Supabase jest jasno komunikowany', async ({ page }) => {
