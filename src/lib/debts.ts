@@ -1,31 +1,45 @@
 /** Długi i pożyczki: spłacono, pozostało, terminy. */
 import type { Debt } from '../db/types'
 import { diffDays, type ISODate } from './dates'
+import { loanSummary, type LoanSummary } from './loan'
 
 export interface DebtStatus {
   debt: Debt
   paid: number
+  /** Kwota do spłaty łącznie (z odsetkami i opłatami, gdy jest harmonogram) */
+  due: number
   remaining: number
   percent: number
   closed: boolean
   overdue: boolean
-  /** Dni do terminu (ujemne = po terminie) */
+  /** Dni do terminu (ujemne = po terminie); przy harmonogramie – do najbliższej raty */
   daysLeft: number | null
+  loan: LoanSummary | null
 }
 
 export function debtStatus(d: Debt, today: ISODate): DebtStatus {
   const paid = d.payments.reduce((s, p) => s + p.amount, 0)
-  const remaining = Math.max(0, d.amount - paid)
+  const loan = d.plan ? loanSummary(d.amount, d.plan, paid, today) : null
+  const due = loan ? loan.totalDue : d.amount
+  const remaining = Math.max(0, due - paid)
   const closed = d.settled || remaining === 0
-  const daysLeft = d.dueDate ? diffDays(today, d.dueDate) : null
+  let daysLeft = d.dueDate ? diffDays(today, d.dueDate) : null
+  let overdue = !closed && daysLeft !== null && daysLeft < 0
+  if (loan && !closed) {
+    const target = loan.rows.find((r) => r.state === 'overdue') ?? loan.next
+    daysLeft = target ? diffDays(today, target.date) : daysLeft
+    overdue = loan.overdueCount > 0
+  }
   return {
     debt: d,
     paid,
+    due,
     remaining: d.settled ? 0 : remaining,
-    percent: d.amount > 0 ? Math.min(100, (paid / d.amount) * 100) : 0,
+    percent: due > 0 ? Math.min(100, (paid / due) * 100) : 0,
     closed,
-    overdue: !closed && daysLeft !== null && daysLeft < 0,
+    overdue,
     daysLeft,
+    loan,
   }
 }
 

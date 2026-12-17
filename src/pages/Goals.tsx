@@ -3,7 +3,7 @@ import {
   Archive, ArrowDown, ArrowUp, CalendarClock, CircleCheck, History, Minus, Pencil, PiggyBank, Plus, Trash2, TrendingDown, TrendingUp,
 } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
-import { CatIcon, Empty, errorMessage, Field, Modal, Money, Segmented, Switch, useConfirm, useToast } from '../components/ui'
+import { CatIcon, Empty, errorMessage, Field, Modal, Money, Segmented, ToggleRow, useConfirm, useToast } from '../components/ui'
 import { ColorPicker, IconPicker } from '../components/IconPicker'
 import { plural } from '../components/AccountFlows'
 import { useData } from '../state/data'
@@ -79,7 +79,7 @@ export default function GoalsPage() {
       )}
       {archivedCount > 0 && (
         <div style={{ marginTop: 14 }}>
-          <Switch checked={showArchived} onChange={setShowArchived} label={`Pokaż zarchiwizowane (${archivedCount})`} />
+          <ToggleRow checked={showArchived} onChange={setShowArchived} label={`Pokaż zarchiwizowane (${archivedCount})`} />
         </div>
       )}
       {form && <GoalForm g={form.g} onClose={() => setForm(null)} />}
@@ -288,7 +288,7 @@ function GoalForm({ g, onClose }: { g?: Goal; onClose: () => void }) {
         </Field>
         <ColorPicker value={color} onChange={setColor} />
         <IconPicker value={icon} onChange={setIcon} color={color} />
-        {g && <Switch checked={archived} onChange={setArchived} label="Zarchiwizowany (ukryty z listy i pulpitu)" />}
+        {g && <ToggleRow checked={archived} onChange={setArchived} label="Zarchiwizowany (ukryty z listy i pulpitu)" />}
         {error && <div className="error-box" role="alert">{error}</div>}
       </form>
     </Modal>

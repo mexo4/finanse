@@ -152,8 +152,86 @@ export const debtSchema = z.object({
   payments: z.array(entrySchema.extend({ amount: positiveMinor })).max(2000),
   settled: z.boolean(),
   note: text(1000),
+  plan: z
+    .object({
+      kind: z.enum(['annuity', 'decreasing', 'custom']),
+      rateBp: z.number().int().min(0).max(100000),
+      count: z.number().int().min(1).max(600),
+      firstDate: isoDate,
+      everyMonths: z.number().int().min(1).max(12),
+      fee: minor.refine((v) => v >= 0, 'Opłata nie może być ujemna'),
+      custom: z.array(z.object({ date: isoDate, amount: positiveMinor })).max(600),
+    })
+    .nullable()
+    .optional(),
 }).superRefine((d, ctx) => {
   if (d.dueDate && d.dueDate < d.date) ctx.addIssue({ code: 'custom', message: 'Termin zwrotu nie może być przed datą udzielenia', path: ['dueDate'] })
+})
+
+const periodSchema = z.object({
+  preset: z.enum([
+    'thisWeek', 'lastWeek', 'thisMonth', 'lastMonth', 'thisQuarter', 'lastQuarter', 'thisYear', 'lastYear',
+    'last7', 'last30', 'last90', 'last365', 'last12m', 'all', 'custom',
+  ]),
+  from: isoDate.nullable(),
+  to: isoDate.nullable(),
+}).superRefine((p, ctx) => {
+  if (p.preset === 'custom' && (!p.from || !p.to)) ctx.addIssue({ code: 'custom', message: 'Podaj daty okresu', path: ['from'] })
+  if (p.from && p.to && p.to < p.from) ctx.addIssue({ code: 'custom', message: 'Koniec okresu przed początkiem', path: ['to'] })
+})
+
+export const reportSchema = z.object({
+  ...base,
+  name: z.string().trim().min(1, 'Podaj nazwę raportu').max(80),
+  metric: z.enum(['expense', 'income', 'net', 'count', 'avgExpense']),
+  groupBy: z.enum(['category', 'rootCategory', 'account', 'tag', 'title', 'type', 'day', 'week', 'month', 'quarter', 'year', 'weekday', 'dayOfMonth', 'none']),
+  chart: z.enum(['bar', 'hbar', 'line', 'area', 'pie', 'table']),
+  period: periodSchema,
+  compare: z.enum(['none', 'previous', 'lastYear', 'custom']),
+  periodB: periodSchema,
+  accountIds: z.array(id).max(200),
+  categoryIds: z.array(id).max(500),
+  tags: z.array(z.string().max(40)).max(50),
+  text: text(100),
+  topN: z.number().int().min(0).max(500),
+  sort: z.enum(['value-desc', 'value-asc', 'label']),
+  cumulative: z.boolean(),
+  showAverage: z.boolean(),
+  showValues: z.boolean(),
+  color,
+  pinned: z.boolean(),
+  note: text(1000),
+  sortOrder: z.number().int(),
+})
+
+// Kopie operacji w historii sprawdzamy luźno: muszą mieć identyfikator i rozsądny rozmiar.
+const txSnapshot = z.object({ id, type: z.string(), amount: z.number(), accountId: z.string(), date: z.string() }).passthrough()
+
+export const historySchema = z.object({
+  ...base,
+  txId: id,
+  action: z.enum(['create', 'update', 'delete']),
+  source: z.enum(['user', 'auto', 'bulk', 'import', 'undo']),
+  before: txSnapshot.nullable(),
+  after: txSnapshot.nullable(),
+  revertOf: id.nullable(),
+})
+
+export const wordSchema = z.object({
+  ...base,
+  kind: z.enum(['shortcut', 'account', 'category']),
+  word: z.string().trim().min(1, 'Podaj słowo').max(40).refine((w) => !/\s/.test(w.trim()), 'Słowo nie może zawierać spacji'),
+  title: text(120),
+  type: z.enum(['income', 'expense', 'transfer']).nullable(),
+  categoryId: id.nullable(),
+  accountId: id.nullable(),
+  toAccountId: id.nullable(),
+  amount: positiveMinor.nullable(),
+  tags: z.array(z.string().max(40)).max(20),
+  enabled: z.boolean(),
+}).superRefine((w, ctx) => {
+  if (w.kind === 'account' && !w.accountId) ctx.addIssue({ code: 'custom', message: 'Wybierz konto', path: ['accountId'] })
+  if (w.kind === 'category' && !w.categoryId) ctx.addIssue({ code: 'custom', message: 'Wybierz kategorię', path: ['categoryId'] })
 })
 
 export const settingsSchema = z.object({
@@ -204,6 +282,9 @@ export const SCHEMAS: Record<EntityName, z.ZodType> = {
   rules: ruleSchema,
   goals: goalSchema,
   debts: debtSchema,
+  reports: reportSchema,
+  history: historySchema,
+  words: wordSchema,
 }
 
 /** Usuwa pola lokalne i waliduje rekord encji. */

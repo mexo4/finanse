@@ -3,6 +3,7 @@
  * motyw, ostatnio użyte konto, wybrany okres.
  */
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { applyAppearance } from './appearance'
 import { isValidISODate, periodOffset, rangeAt, todayISO, type DateRange, type ISODate, type PeriodKind } from '../lib/dates'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -26,6 +27,8 @@ export function applyTheme() {
   applyAccent(t)
   const meta = document.querySelector('meta[name="theme-color"]')
   meta?.setAttribute('content', t === 'light' ? '#f3f5f9' : '#0b1020')
+  // Własne tło, kształty, czcionka itd. (nadpisuje kolor paska przeglądarki, jeśli tło jest inne)
+  applyAppearance(t)
 }
 
 export function setThemeMode(mode: ThemeMode) {
@@ -296,6 +299,7 @@ export const DASHBOARD_SECTIONS = {
   budgets: 'Budżety (miesięczne i tygodniowe)',
   goals: 'Cele oszczędnościowe',
   debts: 'Długi i pożyczki',
+  reports: 'Przypięte własne raporty',
 } as const
 export type DashboardSection = keyof typeof DASHBOARD_SECTIONS
 export const DEFAULT_DASHBOARD_ORDER = Object.keys(DASHBOARD_SECTIONS) as DashboardSection[]

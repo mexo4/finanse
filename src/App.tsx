@@ -23,6 +23,10 @@ import DebtsPage from './pages/Debts'
 import CalendarPage from './pages/Calendar'
 import ReportPage from './pages/Report'
 import AddLink from './pages/AddLink'
+import CustomReportsPage, { ReportBuilderPage } from './pages/CustomReports'
+import HistoryPage from './pages/HistoryPage'
+import WordsPage from './pages/Words'
+import AppearancePage from './pages/Appearance'
 
 /**
  * HashRouter: adresy w postaci /#/konta działają na GitHub Pages także po odświeżeniu strony
@@ -56,6 +60,11 @@ export default function App() {
                   <Route path="kalendarz" element={<CalendarPage />} />
                   <Route path="raport" element={<ReportPage />} />
                   <Route path="dodaj" element={<AddLink />} />
+                  <Route path="moje-raporty" element={<CustomReportsPage />} />
+                  <Route path="moje-raporty/:id" element={<ReportBuilderPage />} />
+                  <Route path="historia" element={<HistoryPage />} />
+                  <Route path="slownik" element={<WordsPage />} />
+                  <Route path="wyglad" element={<AppearancePage />} />
                   <Route path="ustawienia" element={<SettingsPage />} />
                   <Route path="synchronizacja" element={<SyncPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />

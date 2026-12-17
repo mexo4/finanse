@@ -6,15 +6,25 @@ import { initTheme } from './state/prefs'
 import { ensureSeed } from './db/seed'
 import { processRecurring } from './db/recurringRunner'
 import { autoSnapshot } from './db/backup'
+import { historyDays, pruneHistory } from './lib/history'
 import { startSyncManager } from './sync/sync'
+import { startPagePath } from './state/appearance'
 
 initTheme()
+
+// Ekran startowy wybrany w „Wyglądzie” – tylko przy świeżym uruchomieniu (bez #/… w adresie),
+// więc skróty z ekranu początkowego (np. #/dodaj) i odświeżenie strony działają jak dotąd.
+{
+  const start = startPagePath()
+  if (start && (location.hash === '' || location.hash === '#')) history.replaceState(null, '', `#${start}`)
+}
 
 async function boot() {
   try {
     await ensureSeed()
     await processRecurring()
     void autoSnapshot()
+    void pruneHistory(historyDays()).catch(() => {})
     // Prośba o trwałe przechowywanie (zmniejsza ryzyko usunięcia danych przez przeglądarkę).
     void navigator.storage?.persist?.().catch(() => {})
   } catch (e) {

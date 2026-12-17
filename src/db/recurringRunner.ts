@@ -1,6 +1,7 @@
 /** Rozliczanie płatności cyklicznych w bazie lokalnej. */
 import { db } from './db'
-import { notifyLocalChange, saveRecord, saveTransaction, ValidationError } from './repo'
+import { logTransactionChanges, notifyLocalChange, saveRecord, saveTransaction, ValidationError } from './repo'
+import type { Transaction } from './types'
 import type { Recurring } from './types'
 import { buildRecurringTransaction, dueOccurrences, planAutoPosting, type Occurrence } from '../lib/recurring'
 import { todayISO } from '../lib/dates'
@@ -16,6 +17,7 @@ export function processRecurring(today = todayISO()): Promise<number> {
   if (running) return running
   running = (async () => {
     let created = 0
+    const createdTxs: Transaction[] = []
     const list = (await db.recurring.toArray()).filter((r) => r.deleted !== 1 && !r.paused && r.mode === 'auto')
     for (const r of list) {
       await db.transaction('rw', [db.recurring, db.transactions, db.accounts], async () => {
@@ -31,6 +33,7 @@ export function processRecurring(today = todayISO()): Promise<number> {
         const plan = planAutoPosting(fresh, today, existingIds)
         if (plan.create.length) await db.transactions.bulkPut(plan.create.map((t) => ({ ...t, dirty: 1 as const })))
         created += plan.create.length
+        createdTxs.push(...plan.create)
         await db.recurring.put({
           ...fresh,
           nextIndex: plan.nextIndex,
@@ -39,6 +42,7 @@ export function processRecurring(today = todayISO()): Promise<number> {
         })
       })
     }
+    if (createdTxs.length) await logTransactionChanges(createdTxs.map((t) => ({ before: null, after: t })), { source: 'auto' })
     if (created) notifyLocalChange()
     return created
   })().finally(() => {

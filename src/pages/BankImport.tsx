@@ -112,7 +112,7 @@ export default function BankImport() {
         const res = validateRecord('transactions', rec)
         if (res.ok) records.push(res.value)
       }
-      await putMany('transactions', records)
+      await putMany('transactions', records, { source: 'import' })
       toast(`Zaimportowano ${records.length} operacji`)
       setText('')
       setFileName('')

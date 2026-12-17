@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, Printer } from 'lucide-react'
+import { ChevronLeft, ChevronRight, FileSpreadsheet, FileText, Printer } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
-import { Money, Segmented } from '../components/ui'
+import { errorMessage, Money, Segmented, useToast } from '../components/ui'
 import { useData } from '../state/data'
 import { useLocalPref, useToday } from '../state/prefs'
 import { balancesMap, byCategory, compare, periodSummary, topTransactions, txInBase, type PeriodSummary } from '../lib/finance'
 import {
   addDays, addMonths, addYears, formatDate, monthName, monthRange, parseISO, startOfMonth, startOfYear, endOfYear, type DateRange,
 } from '../lib/dates'
-import { formatMoney, formatPercent } from '../lib/money'
+import { currencyDecimals, formatMoney, formatPercent } from '../lib/money'
+import { downloadSheets, money, pct, type Sheet, type SheetCell } from '../lib/sheet'
+import { transactionsSheet } from '../lib/reportExport'
 import { goalStatus } from '../lib/goals'
 import { debtTotals } from '../lib/debts'
 import { categoryLabel } from '../components/CategoryPicker'
@@ -95,6 +97,52 @@ export default function ReportPage() {
   const maxMonth = Math.max(1, ...months.map((x) => Math.max(x.s.expense, x.s.income)))
   const maxCat = Math.max(1, ...expenseCats.map((c) => c.cur))
   const prevLabel = kind === 'year' ? `${parseISO(prevRange.from).y}` : labelOf('month', prevRange)
+  const toast = useToast()
+
+  /** Ten sam raport jako skoroszyt: każda sekcja w osobnym arkuszu + pełna lista operacji. */
+  function exportSheets(format: 'xlsx' | 'csv') {
+    try {
+      const dec = currencyDecimals(B)
+      const m = (v: number) => money(v, dec)
+      const ch = (c: number, p: number): SheetCell => (p ? pct((c - p) / Math.abs(p)) : null)
+      const lyLabel = kind === 'year' ? prevLabel : labelOf('month', lyRange)
+      const sheets: Sheet[] = []
+      const sum: SheetCell[][] = [['', labelOf(kind, range), prevLabel, ...(kind === 'month' ? [labelOf('month', lyRange)] : []), 'Zmiana r/r']]
+      for (const [l, k] of [['Przychody', 'income'], ['Wydatki', 'expense'], ['Bilans', 'net']] as const) {
+        sum.push([l, m(cur[k]), m(prev[k]), ...(kind === 'month' ? [m(ly[k])] : []), ch(cur[k], ly[k])])
+      }
+      const rate = (x: PeriodSummary): SheetCell => { const r = savingsRate(x); return r === null ? null : pct(r / 100) }
+      sum.push(['Stopa oszczędności', rate(cur), rate(prev), ...(kind === 'month' ? [rate(ly)] : []), null])
+      sum.push(['Liczba operacji', cur.count, prev.count, ...(kind === 'month' ? [ly.count] : []), null])
+      sheets.push({ name: 'Podsumowanie', rows: sum, header: 1, widths: [22, 18, 18, 18, 12] })
+      if (kind === 'year') {
+        sheets.push({
+          name: 'Miesiące', header: 1, widths: [14, 14, 14, 14, 18, 12],
+          rows: [['Miesiąc', 'Przychody', 'Wydatki', 'Bilans', 'Wydatki rok wcześniej', 'Zmiana'], ...months.map((x) => [monthName(x.m), m(x.s.income), m(x.s.expense), m(x.s.net), m(x.lyExpense), ch(x.s.expense, x.lyExpense)])],
+        })
+      }
+      const catSheet = (name: string, rows: typeof expenseCats): Sheet => ({
+        name, header: 1, widths: [30, 14, 10, 16, 10],
+        rows: [['Kategoria', 'Kwota', 'Udział', lyLabel, 'Zmiana'], ...rows.map((r) => [r.name, m(r.cur), r.cur ? pct(r.pct / 100) : null, m(r.ly), ch(r.cur, r.ly)])],
+      })
+      sheets.push(catSheet('Wydatki wg kategorii', expenseCats), catSheet('Przychody wg kategorii', incomeCats))
+      sheets.push({
+        name: 'Salda kont', header: 1, widths: [24, 8, 16, 16, 16],
+        rows: [['Konto', 'Waluta', 'Na początku', 'Na koniec', 'Zmiana'], ...accounts.filter((a) => !a.archived).map((a) => {
+          const d = currencyDecimals(a.currency)
+          const st = balStart.get(a.id) ?? 0
+          const en = balEnd.get(a.id) ?? 0
+          return [a.name, a.currency, money(st, d), money(en, d), money(en - st, d)]
+        })],
+      })
+      const txs = transactions.filter((t) => t.date >= range.from && t.date <= range.to).sort((a, b) => b.date.localeCompare(a.date))
+      sheets.push(transactionsSheet('Operacje', txs, { accounts, categories, fx }))
+      downloadSheets(`raport-${range.from}-${range.to}`, sheets, format)
+      toast(format === 'xlsx' ? 'Pobrano plik Excela' : 'Pobrano plik CSV')
+    } catch (e) {
+      toast(errorMessage(e), { kind: 'error' })
+    }
+  }
 
   return (
     <>
@@ -102,9 +150,17 @@ export default function ReportPage() {
         <PageHeader
           title="Raport"
           actions={
-            <button className="btn primary sm" type="button" onClick={() => window.print()} data-testid="report-print">
-              <Printer size={16} /> Drukuj / PDF
-            </button>
+            <span className="row" style={{ gap: 6 }}>
+              <button className="btn sm" type="button" onClick={() => exportSheets('xlsx')} data-testid="report-xlsx" title="Pobierz jako Excel (.xlsx)">
+                <FileSpreadsheet size={16} /> <span className="hide-xs">Excel</span>
+              </button>
+              <button className="btn sm ghost" type="button" onClick={() => exportSheets('csv')} data-testid="report-csv" title="Pobierz jako CSV">
+                <FileText size={16} /> <span className="hide-xs">CSV</span>
+              </button>
+              <button className="btn primary sm" type="button" onClick={() => window.print()} data-testid="report-print">
+                <Printer size={16} /> Drukuj / PDF
+              </button>
+            </span>
           }
         />
         <div className="row wrap" style={{ gap: 10, marginBottom: 12 }}>

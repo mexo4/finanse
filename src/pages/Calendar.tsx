@@ -2,7 +2,9 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, Flag, HandCoins, Plus, Repeat } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
-import { CatIcon, Money, Switch } from '../components/ui'
+import { CatIcon, Money, ToggleRow } from '../components/ui'
+import { ForecastChart } from '../components/Charts'
+import { balanceForecast } from '../lib/forecast'
 import { TxRow } from '../components/TxList'
 import { useTxEditor } from '../components/TxEditor'
 import { useData } from '../state/data'
@@ -23,6 +25,10 @@ function cellAmount(minor: number): string {
   return String(u)
 }
 
+function signedCell(minor: number): string {
+  return `${minor < 0 ? '−' : ''}${cellAmount(Math.abs(minor))}`
+}
+
 const WEEKDAYS = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd']
 
 interface DayInfo {
@@ -37,13 +43,16 @@ interface DayInfo {
 const empty = (): DayInfo => ({ expense: 0, income: 0, txs: [], planned: [], debts: [], goals: [] })
 
 export default function CalendarPage() {
-  const { transactions, accountsById, fx, recurring, debts, goals, categoriesById, settings } = useData()
+  const { transactions, accountsById, accounts, fx, recurring, debts, goals, categoriesById, settings } = useData()
   const today = useToday()
   const { openNew } = useTxEditor()
   const [month, setMonth] = useState(monthKey(today))
   const [selected, setSelected] = useState<string>(today)
   const [showIncome, setShowIncome] = useLocalPref<'1' | '0'>('finanse.calendar.income', '1')
   const [showPlanned, setShowPlanned] = useLocalPref<'1' | '0'>('finanse.calendar.planned', '1')
+  const [showBalance, setShowBalance] = useLocalPref<'1' | '0'>('finanse.calendar.balance', '1')
+  const [fcDebts, setFcDebts] = useLocalPref<'1' | '0'>('finanse.calendar.fcDebts', '1')
+  const [fcScope, setFcScope] = useLocalPref<string>('finanse.calendar.fcScope', '')
   const monthStart = `${month}-01`
   const gridFrom = startOfWeek(monthStart)
   const gridTo = endOfWeek(endOfMonth(monthStart))
@@ -70,9 +79,17 @@ export default function CalendarPage() {
       for (const o of upcomingOccurrences(r, gridFrom, gridTo, 62)) get(o.date).planned.push({ r, date: o.date })
     }
     for (const d of debts) {
-      if (!d.dueDate || d.dueDate < gridFrom || d.dueDate > gridTo) continue
       const s = debtStatus(d, today)
       if (s.closed) continue
+      if (s.loan) {
+        // Raty z harmonogramu – każda niezapłacona rata w swoim dniu
+        for (const r of s.loan.rows) {
+          if (r.state === 'paid' || r.date < gridFrom || r.date > gridTo) continue
+          get(r.date).debts.push({ id: `${d.id}-${r.n}`, label: `${d.person} – rata ${r.n}/${s.loan.rows.length}`, amount: r.total - r.paid, currency: d.currency, lent: d.direction === 'lent' })
+        }
+        continue
+      }
+      if (!d.dueDate || d.dueDate < gridFrom || d.dueDate > gridTo) continue
       get(d.dueDate).debts.push({ id: d.id, label: d.person, amount: s.remaining, currency: d.currency, lent: d.direction === 'lent' })
     }
     for (const g of goals) {
@@ -82,6 +99,28 @@ export default function CalendarPage() {
     for (const v of map.values()) v.txs.sort((a, b) => (b.time ?? '').localeCompare(a.time ?? ''))
     return map
   }, [transactions, recurring, debts, goals, gridFrom, gridTo, accountsById, fx, today])
+
+  const scopeIds = useMemo(
+    () => (fcScope && accountsById.has(fcScope) ? [fcScope] : accounts.filter((a) => a.includeInTotal && !a.archived).map((a) => a.id)),
+    [fcScope, accounts, accountsById],
+  )
+  const forecast = useMemo(
+    () =>
+      balanceForecast(accounts, transactions, recurring, debts, fx, {
+        accountIds: scopeIds, from: gridFrom, to: gridTo, today, includeRecurring: showPlanned === '1', includeDebts: fcDebts === '1',
+      }),
+    [accounts, transactions, recurring, debts, fx, scopeIds, gridFrom, gridTo, today, showPlanned, fcDebts],
+  )
+  const fcByDay = useMemo(() => new Map(forecast.map((f) => [f.date, f])), [forecast])
+  const monthForecast = forecast.filter((f) => monthKey(f.date) === month)
+  const lowest = monthForecast.filter((f) => f.forecast).reduce<(typeof forecast)[number] | null>((m, f) => (!m || f.balance < m.balance ? f : m), null)
+  const endOfMonthBal = monthForecast[monthForecast.length - 1]
+  const chartData = monthForecast.map((f) => ({
+    label: String(parseISO(f.date).d),
+    actual: !f.forecast ? f.balance : null,
+    // Prognoza zaczyna się od dzisiejszego salda, aby linie się łączyły
+    forecast: f.forecast || f.date === today ? f.balance : null,
+  }))
 
   const monthTotals = useMemo(() => {
     let expense = 0
@@ -141,6 +180,11 @@ export default function CalendarPage() {
                 <span className="cal-exp" style={{ background: `color-mix(in srgb, var(--neg) ${Math.round(heat * 100)}%, transparent)` }}>−{cellAmount(v.expense)}</span>
               )}
               {v && showIncome === '1' && v.income > 0 && <span className="cal-inc">+{cellAmount(v.income)}</span>}
+              {showBalance === '1' && fcByDay.get(d) && (
+                <span className={`cal-bal ${fcByDay.get(d)!.forecast ? 'fc' : ''} ${fcByDay.get(d)!.balance < 0 ? 'neg' : ''}`} title="Saldo na koniec dnia">
+                  {fcByDay.get(d)!.forecast ? '≈' : ''}{signedCell(fcByDay.get(d)!.balance)}
+                </span>
+              )}
               {v && ((showPlanned === '1' && v.planned.length > 0) || v.debts.length > 0 || v.goals.length > 0) && (
                 <span className="cal-marks" aria-hidden>
                   {showPlanned === '1' && v.planned.length > 0 && <i className="mk planned" />}
@@ -156,9 +200,43 @@ export default function CalendarPage() {
         <span><i className="mk planned" /> płatność zaplanowana</span>
         <span><i className="mk debt" /> termin długu</span>
         <span><i className="mk goal" /> termin celu</span>
-        <Switch checked={showIncome === '1'} onChange={(v) => setShowIncome(v ? '1' : '0')} label="Przychody" />
-        <Switch checked={showPlanned === '1'} onChange={(v) => setShowPlanned(v ? '1' : '0')} label="Zaplanowane" />
+        <ToggleRow checked={showIncome === '1'} onChange={(v) => setShowIncome(v ? '1' : '0')} label="Przychody" />
+        <ToggleRow checked={showPlanned === '1'} onChange={(v) => setShowPlanned(v ? '1' : '0')} label="Zaplanowane" />
+        <ToggleRow checked={showBalance === '1'} onChange={(v) => setShowBalance(v ? '1' : '0')} label="Saldo dnia" />
       </div>
+
+      {showBalance === '1' && (
+        <div className="card stack-sm" style={{ marginBottom: 14 }} data-testid="forecast-card">
+          <div className="card-head">
+            <h2>Saldo i prognoza</h2>
+            <select className="input" style={{ width: 'auto', maxWidth: '55%' }} value={fcScope} onChange={(e) => setFcScope(e.target.value)} aria-label="Konta prognozy" data-testid="forecast-scope">
+              <option value="">Konta wliczane do sumy</option>
+              {accounts.filter((a) => !a.archived).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </div>
+          <div className="row wrap small" style={{ gap: 14 }}>
+            {endOfMonthBal && (
+              <span>
+                Na koniec miesiąca{endOfMonthBal.forecast ? ' (prognoza)' : ''}:{' '}
+                <b data-testid="forecast-end"><Money value={endOfMonthBal.balance} currency={fx.baseCurrency} color={endOfMonthBal.balance < 0 ? 'neg' : 'none'} /></b>
+              </span>
+            )}
+            {lowest && (
+              <span className={lowest.balance < 0 ? 'neg' : 'muted'}>
+                Najniższe przewidywane: <Money value={lowest.balance} currency={fx.baseCurrency} /> ({dayHeading(lowest.date, today).toLowerCase()})
+              </span>
+            )}
+          </div>
+          {chartData.length > 0 && <ForecastChart data={chartData} currency={fx.baseCurrency} ariaLabel="Saldo dzień po dniu z prognozą" />}
+          <div className="row wrap" style={{ gap: 14 }}>
+            <ToggleRow checked={showPlanned === '1'} onChange={(v) => setShowPlanned(v ? '1' : '0')} label="Uwzględniaj regularne płatności" />
+            <ToggleRow checked={fcDebts === '1'} onChange={(v) => setFcDebts(v ? '1' : '0')} label="Uwzględniaj raty i zwroty długów" />
+          </div>
+          <p className="tiny faint" style={{ margin: 0 }}>
+            Do dziś: saldo z zapisanych operacji. Dalej: prognoza = saldo + operacje z przyszłą datą + zaplanowane płatności{fcDebts === '1' ? ' + raty i terminy długów' : ''}. Kwoty w {fx.baseCurrency}.
+          </p>
+        </div>
+      )}
 
       <div className="card" data-testid="calendar-day">
         <div className="card-head">
@@ -167,6 +245,19 @@ export default function CalendarPage() {
             <Plus size={15} /> Dodaj operację
           </button>
         </div>
+        {showBalance === '1' && fcByDay.get(selected) && (
+          <div className="small" style={{ marginBottom: 8 }} data-testid="day-balance">
+            Saldo na koniec dnia{fcByDay.get(selected)!.forecast ? ' (prognoza)' : ''}:{' '}
+            <b><Money value={fcByDay.get(selected)!.balance} currency={fx.baseCurrency} color={fcByDay.get(selected)!.balance < 0 ? 'neg' : 'none'} /></b>
+            {fcByDay.get(selected)!.planned.length > 0 && (
+              <ul className="tiny muted" style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                {fcByDay.get(selected)!.planned.map((p, i) => (
+                  <li key={i}>{p.label}: <Money value={p.amount} currency={fx.baseCurrency} sign="always" /></li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {(sel.expense > 0 || sel.income > 0) && (
           <div className="row small" style={{ gap: 14, marginBottom: 8 }}>
             {sel.expense > 0 && <span>Wydatki: <Money value={-sel.expense} currency={fx.baseCurrency} color="neg" /></span>}

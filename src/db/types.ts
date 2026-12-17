@@ -7,10 +7,10 @@ import type { DateFormat, ISODate } from '../lib/dates'
 
 export type EntityName =
   | 'accounts' | 'categories' | 'transactions' | 'recurring' | 'budgets' | 'settings' | 'templates' | 'rules'
-  | 'goals' | 'debts'
+  | 'goals' | 'debts' | 'reports' | 'history' | 'words'
 
 export const ENTITY_NAMES: EntityName[] = [
-  'accounts', 'categories', 'transactions', 'recurring', 'budgets', 'settings', 'templates', 'rules', 'goals', 'debts',
+  'accounts', 'categories', 'transactions', 'recurring', 'budgets', 'settings', 'templates', 'rules', 'goals', 'debts', 'reports', 'history', 'words',
 ]
 
 export interface BaseRecord {
@@ -164,6 +164,8 @@ export interface Debt extends BaseRecord {
   date: ISODate
   dueDate: ISODate | null
   payments: DebtPayment[]
+  /** Harmonogram rat (kredyt / pożyczka z odsetkami); brak = spłata dowolna */
+  plan?: DebtPlan | null
   /** Zamknięte ręcznie (np. umorzone) niezależnie od spłat */
   settled: boolean
   note: string
@@ -223,6 +225,9 @@ export interface EntityMap {
   rules: Rule
   goals: Goal
   debts: Debt
+  reports: SavedReport
+  history: TxChange
+  words: QuickWord
 }
 
 export type AnyRecord = EntityMap[EntityName]
@@ -255,4 +260,104 @@ export const TYPE_LABELS: Record<TransactionType, string> = {
   expense: 'Wydatek',
   income: 'Przychód',
   transfer: 'Przelew',
+}
+
+/* ---------- Harmonogram spłat ---------- */
+
+/** annuity – raty równe; decreasing – raty malejące; custom – raty wpisane ręcznie */
+export type DebtPlanKind = 'annuity' | 'decreasing' | 'custom'
+
+export interface DebtPlan {
+  kind: DebtPlanKind
+  /** Oprocentowanie roczne w setnych procenta (np. 799 = 7,99%) */
+  rateBp: number
+  /** Liczba rat (dla annuity / decreasing) */
+  count: number
+  /** Data pierwszej raty */
+  firstDate: ISODate
+  /** Co ile miesięcy rata (1 = co miesiąc) */
+  everyMonths: number
+  /** Jednorazowa prowizja / opłata doliczana do kwoty do spłaty */
+  fee: number
+  /** Raty wpisane ręcznie (tryb custom) */
+  custom: { date: ISODate; amount: number }[]
+}
+
+/* ---------- Własne raporty ---------- */
+
+export type ReportMetric = 'expense' | 'income' | 'net' | 'count' | 'avgExpense'
+export type ReportGroup =
+  | 'category' | 'rootCategory' | 'account' | 'tag' | 'title' | 'type'
+  | 'day' | 'week' | 'month' | 'quarter' | 'year' | 'weekday' | 'dayOfMonth' | 'none'
+export type ReportChart = 'bar' | 'hbar' | 'line' | 'area' | 'pie' | 'table'
+export type PeriodPreset =
+  | 'thisWeek' | 'lastWeek' | 'thisMonth' | 'lastMonth' | 'thisQuarter' | 'lastQuarter' | 'thisYear' | 'lastYear'
+  | 'last7' | 'last30' | 'last90' | 'last365' | 'last12m' | 'all' | 'custom'
+export type ReportCompare = 'none' | 'previous' | 'lastYear' | 'custom'
+
+export interface ReportPeriod {
+  preset: PeriodPreset
+  from: ISODate | null
+  to: ISODate | null
+}
+
+export interface SavedReport extends BaseRecord {
+  name: string
+  metric: ReportMetric
+  groupBy: ReportGroup
+  chart: ReportChart
+  period: ReportPeriod
+  compare: ReportCompare
+  periodB: ReportPeriod
+  accountIds: string[]
+  categoryIds: string[]
+  tags: string[]
+  text: string
+  /** 0 = wszystkie grupy */
+  topN: number
+  sort: 'value-desc' | 'value-asc' | 'label'
+  cumulative: boolean
+  showAverage: boolean
+  showValues: boolean
+  color: string
+  /** Pokazuj na pulpicie */
+  pinned: boolean
+  note: string
+  sortOrder: number
+}
+
+/* ---------- Historia zmian operacji ---------- */
+
+export type TxChangeAction = 'create' | 'update' | 'delete'
+export type TxChangeSource = 'user' | 'auto' | 'bulk' | 'import' | 'undo'
+
+/** Jedna zmiana operacji: stan przed i po (pełne kopie), aby dało się cofnąć dowolną edycję. */
+export interface TxChange extends BaseRecord {
+  txId: string
+  action: TxChangeAction
+  source: TxChangeSource
+  before: Transaction | null
+  after: Transaction | null
+  /** Id zmiany, którą ta zmiana cofnęła */
+  revertOf: string | null
+}
+
+/* ---------- Słownik szybkiego wpisu ---------- */
+
+/**
+ * shortcut – skrót rozwijany do opisu, kategorii, konta, kwoty i tagów (np. „b” = Biedronka + Jedzenie);
+ * account – dodatkowe słowo oznaczające konto (np. „mb” = mBank);
+ * category – dodatkowe słowo oznaczające kategorię (np. „żarcie” = Jedzenie).
+ */
+export interface QuickWord extends BaseRecord {
+  kind: 'shortcut' | 'account' | 'category'
+  word: string
+  title: string
+  type: TransactionType | null
+  categoryId: string | null
+  accountId: string | null
+  toAccountId: string | null
+  amount: number | null
+  tags: string[]
+  enabled: boolean
 }

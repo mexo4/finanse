@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 
 const norm = (s: string | null) => (s ?? '').replace(/[\s  ]/g, '')
@@ -183,6 +184,7 @@ test('układ bez poziomego przewijania na wszystkich ekranach', async ({ page })
   for (const p of [
     '/', '/transakcje', '/konta', '/raporty', '/kategorie', '/cykliczne', '/budzety', '/szablony', '/reguly', '/import',
     '/zaawansowane', '/przeplywy', '/ustawienia', '/synchronizacja', '/cele', '/dlugi', '/kalendarz', '/raport',
+    '/moje-raporty', '/moje-raporty/nowy', '/historia', '/slownik', '/wyglad',
   ]) {
     await goto(page, p)
     await page.waitForLoadState('networkidle')
@@ -646,4 +648,189 @@ test('działanie offline po pierwszym uruchomieniu', async ({ page, context }) =
   await goto(page, '/transakcje')
   await expect(page.getByTestId('tx-row').filter({ hasText: 'Offline' })).toHaveCount(1)
   await context.setOffline(false)
+})
+
+test('własne raporty: kreator, porównanie okresów, przypięcie na pulpicie, eksport Excel i CSV', async ({ page }) => {
+  await fresh(page)
+  await addTx(page, { amount: '40', category: 'Transport', title: 'Pociąg' })
+  await addTx(page, { amount: '60', category: 'Jedzenie', title: 'Biedronka' })
+  await goto(page, '/moje-raporty')
+  await page.getByTestId('new-report').click()
+  await page.getByTestId('rb-name').fill('Moje wydatki')
+  await page.getByTestId('rb-compare').selectOption('previous')
+  await page.getByTestId('rb-chart-hbar').click()
+  const view = page.getByTestId('report-view')
+  expect(norm(await view.getByTestId('report-total').textContent())).toBe('100,00zł')
+  await expect(view.getByTestId('report-table')).toContainText('Transport')
+  await expect(view.getByTestId('report-table')).toContainText('Okres B')
+  // Filtr kategorii zmienia wynik na żywo
+  await page.getByTestId('rb-text').fill('pociąg')
+  expect(norm(await view.getByTestId('report-total').textContent())).toBe('40,00zł')
+  await page.getByTestId('rb-text').fill('')
+
+  const [xlsx] = await Promise.all([page.waitForEvent('download'), page.getByTestId('rb-xlsx').click()])
+  expect(xlsx.suggestedFilename()).toMatch(/\.xlsx$/)
+  const bytes = readFileSync(await xlsx.path())
+  expect(bytes.subarray(0, 2).toString('latin1')).toBe('PK')
+  const [csv] = await Promise.all([page.waitForEvent('download'), page.getByTestId('rb-csv').click()])
+  expect(csv.suggestedFilename()).toMatch(/\.csv$/)
+  const text = readFileSync(await csv.path(), 'utf8')
+  expect(text).toContain('Transport;40,00')
+  expect(text).toContain('Pociąg')
+
+  await page.getByText('Pokaż na pulpicie').click()
+  await page.getByTestId('rb-save').click()
+  await expect(page).toHaveURL(/moje-raporty\/rep_/)
+  await goto(page, '/moje-raporty')
+  await expect(page.getByTestId('report-card').filter({ hasText: 'Moje wydatki' })).toHaveCount(1)
+  await goto(page, '/')
+  await expect(page.getByTestId('dash-reports')).toContainText('Moje wydatki')
+
+  // Gotowy wzór otwiera kreator z ustawieniami
+  await goto(page, '/moje-raporty')
+  await page.getByTestId('report-presets').getByRole('link', { name: 'Wydatki według dnia tygodnia' }).click()
+  await expect(page.getByTestId('rb-name')).toHaveValue('Wydatki według dnia tygodnia')
+  await expect(page.getByTestId('rb-group')).toHaveValue('weekday')
+})
+
+test('raport do druku: eksport do Excela i CSV', async ({ page }) => {
+  await fresh(page)
+  await addTx(page, { amount: '100', category: 'Transport', title: 'Pociąg' })
+  await goto(page, '/raport')
+  await page.getByRole('tab', { name: 'Roczny' }).click() // miesięczny domyślnie pokazuje poprzedni miesiąc
+  const [xlsx] = await Promise.all([page.waitForEvent('download'), page.getByTestId('report-xlsx').click()])
+  expect(xlsx.suggestedFilename()).toMatch(/^raport-.*\.xlsx$/)
+  const [csv] = await Promise.all([page.waitForEvent('download'), page.getByTestId('report-csv').click()])
+  const text = readFileSync(await csv.path(), 'utf8')
+  expect(text).toContain('Podsumowanie')
+  expect(text).toContain('# Miesiące')
+  expect(text).toContain('Pociąg')
+})
+
+test('historia zmian: cofnięcie edycji i przywrócenie usuniętej operacji', async ({ page }) => {
+  await fresh(page)
+  await addTx(page, { amount: '10', category: 'Transport', title: 'Autobus' })
+  await goto(page, '/transakcje')
+  await page.getByTestId('tx-row').filter({ hasText: 'Autobus' }).click()
+  await page.getByTestId('tx-edit').click()
+  await page.getByTestId('tx-amount').fill('25')
+  await page.getByTestId('tx-save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByTestId('tx-row').filter({ hasText: 'Autobus' }).click()
+  await expect(page.getByTestId('tx-history')).toContainText('Historia zmian (2)')
+  await page.keyboard.press('Escape')
+
+  await goto(page, '/historia')
+  await expect(page.getByTestId('history-item')).toHaveCount(2)
+  const upd = page.getByTestId('history-item').filter({ hasText: 'Zmieniono' }).first()
+  expect(norm(await upd.textContent())).toContain('10,00zł')
+  await upd.getByTestId('history-revert').click()
+  await page.getByTestId('confirm-ok').click()
+  await goto(page, '/transakcje')
+  expect(norm(await page.getByTestId('tx-row').filter({ hasText: 'Autobus' }).textContent())).toContain('10,00')
+
+  // Usunięcie i przywrócenie z historii
+  await page.getByTestId('tx-row').filter({ hasText: 'Autobus' }).click()
+  await page.getByTestId('tx-delete').click()
+  await page.getByTestId('confirm-ok').click()
+  await expect(page.getByTestId('tx-row').filter({ hasText: 'Autobus' })).toHaveCount(0)
+  await goto(page, '/historia')
+  await page.getByTestId('history-filter-delete').click()
+  await page.getByTestId('history-item').first().getByTestId('history-revert').click()
+  await page.getByTestId('confirm-ok').click()
+  await goto(page, '/transakcje')
+  await expect(page.getByTestId('tx-row').filter({ hasText: 'Autobus' })).toHaveCount(1)
+})
+
+test('słownik szybkiego wpisu: własny skrót „b” = Biedronka + Jedzenie', async ({ page }) => {
+  await fresh(page)
+  await goto(page, '/slownik')
+  await page.getByTestId('add-word').click()
+  await page.getByTestId('word-word').fill('b')
+  await page.getByTestId('word-title').fill('Biedronka')
+  await page.getByTestId('word-category').selectOption({ label: 'Jedzenie' })
+  await page.getByTestId('word-save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByTestId('word-row')).toHaveCount(1)
+  await page.getByTestId('word-test').fill('b 45')
+  await expect(page.getByTestId('qe-preview')).toContainText('Jedzenie')
+  await expect(page.getByTestId('qe-preview')).toContainText('Biedronka')
+  await goto(page, '/')
+  await page.getByTestId('quick-entry-input').fill('b 45')
+  await page.getByTestId('quick-entry-input').press('Enter')
+  await goto(page, '/transakcje')
+  const row = page.getByTestId('tx-row').filter({ hasText: 'Biedronka' })
+  await expect(row).toHaveCount(1)
+  expect(norm(await row.textContent())).toContain('45,00')
+})
+
+test('harmonogram spłat kredytu z odsetkami', async ({ page }) => {
+  await fresh(page)
+  await goto(page, '/dlugi')
+  await page.getByTestId('add-debt').click()
+  await page.getByTestId('debt-person').fill('Bank')
+  await page.getByTestId('debt-amount').fill('12000')
+  await page.getByText('Spłata w ratach (harmonogram z odsetkami)').click()
+  await expect(page.getByTestId('plan-editor')).toBeVisible()
+  await page.getByTestId('plan-rate').fill('12')
+  await page.getByTestId('plan-count').fill('12')
+  await expect.poll(async () => norm(await page.getByTestId('plan-preview').textContent())).toContain('1066,19')
+  await page.getByTestId('debt-save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const card = page.getByTestId('debt-card').filter({ hasText: 'Bank' })
+  await expect(card.getByTestId('debt-loan')).toBeVisible()
+  await card.getByTestId('debt-schedule').click()
+  await expect(card.getByTestId('schedule-table').locator('tbody tr')).toHaveCount(12)
+})
+
+test('kalendarz: prognoza salda z zaplanowanymi płatnościami', async ({ page }) => {
+  await fresh(page)
+  await addTx(page, { type: 'Przychód', amount: '500', category: 'Kieszonkowe' })
+  await goto(page, '/kalendarz')
+  await expect(page.getByTestId('forecast-card')).toBeVisible()
+  expect(norm(await page.getByTestId('forecast-end').textContent())).toContain('500,00zł')
+  const today = await page.evaluate(() => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw' }).format(new Date()))
+  await page.locator(`.cal-day[data-date="${today}"]`).click()
+  expect(norm(await page.getByTestId('day-balance').textContent())).toContain('500,00zł')
+})
+
+test('wygląd: gęstość, zaokrąglenia, motyw, własne nazwy menu i dolny pasek – zapamiętane po odświeżeniu', async ({ page }) => {
+  await fresh(page)
+  await goto(page, '/wyglad')
+  await page.getByRole('tab', { name: 'Zwarta' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'compact')
+  await page.getByTestId('ap-radius').fill('4')
+  expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--radius'))).toBe('4px')
+  await page.getByTestId('ap-cards-glass').click()
+  await expect(page.locator('html')).toHaveAttribute('data-cards', 'glass')
+  await page.getByTestId('bgDark-oled').click()
+  await page.getByTestId('ap-font-mono').click()
+  // Własna nazwa „Pulpit” → „Start”, także w nagłówku
+  await page.getByTestId('ap-name-dashboard').fill('Start')
+  await page.getByTestId('ap-bottom-2').selectOption('goals')
+  // Gotowy motyw i zapis własnego
+  await page.getByTestId('ap-save-name').fill('Mój')
+  await page.getByTestId('ap-save').click()
+  await expect(page.getByTestId('ap-saved')).toHaveCount(1)
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'compact')
+  await expect(page.locator('html')).toHaveAttribute('data-cards', 'glass')
+  await goto(page, '/')
+  await expect(page.getByRole('heading', { name: 'Start' })).toBeVisible()
+  const isMobile = (page.viewportSize()?.width ?? 1000) < 1024
+  if (isMobile) {
+    await expect(page.getByTestId('bottom-goals')).toBeVisible()
+    await page.getByTestId('nav-more').click()
+    await expect(page.getByTestId('more-menu')).not.toContainText('Cele')
+    await page.keyboard.press('Escape')
+  } else {
+    await expect(page.locator('.sidebar').getByRole('link', { name: 'Start' })).toBeVisible()
+  }
+  // Przywrócenie domyślnych
+  await goto(page, '/wyglad')
+  await page.getByTestId('ap-reset-all').click()
+  await page.getByTestId('confirm-ok').click()
+  await expect(page.locator('html')).not.toHaveAttribute('data-density', /.+/)
+  await goto(page, '/')
+  await expect(page.getByRole('heading', { name: 'Pulpit' })).toBeVisible()
 })

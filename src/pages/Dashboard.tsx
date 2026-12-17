@@ -24,6 +24,7 @@ import { debtTotals } from '../lib/debts'
 import type { Account } from '../db/types'
 import { getSupabaseConfig } from '../sync/client'
 import { layoutBlocks } from '../lib/dashboardLayout'
+import { PinnedReports } from './CustomReports'
 
 export default function Dashboard() {
   const data = useData()
@@ -265,6 +266,11 @@ export default function Dashboard() {
             )}
           </div>
     ),
+    reports: data.reports.some((r) => r.pinned) ? (
+      <div key="reports" className="span-12 grid-2" data-testid="dash-reports">
+        <PinnedReports />
+      </div>
+    ) : null,
   }
   const visible = layout.order.filter((id) => !layout.hidden.includes(id))
 
@@ -274,7 +280,7 @@ export default function Dashboard() {
       <InstallHint />
       {hasDemo && (
         <div className="banner warn-box">
-          Wyświetlasz <b>dane demonstracyjne</b>. Możesz je usunąć w Ustawieniach → Dane.
+          <span>Wyświetlasz <b>dane demonstracyjne</b>. Możesz je usunąć w Ustawieniach → Dane.</span>
         </div>
       )}
       <SyncWarning />

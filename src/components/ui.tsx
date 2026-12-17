@@ -1,5 +1,5 @@
 import {
-  createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode,
+  createContext, useCallback, useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
@@ -34,14 +34,14 @@ export function Money({
 export function CatIcon({ icon, color, size = 40 }: { icon: string; color: string; size?: number }) {
   if (isEmojiIcon(icon)) {
     return (
-      <span className="cat-icon emoji" style={{ width: size, height: size, background: color, fontSize: Math.round(size * 0.52) }} aria-hidden>
+      <span className="cat-icon emoji tinted" style={{ width: size, height: size, '--c': color, fontSize: Math.round(size * 0.52) } as CSSProperties} aria-hidden>
         {emojiOf(icon)}
       </span>
     )
   }
   const Icon = getIcon(icon)
   return (
-    <span className="cat-icon" style={{ width: size, height: size, background: color }} aria-hidden>
+    <span className="cat-icon tinted" style={{ width: size, height: size, '--c': color } as CSSProperties} aria-hidden>
       <Icon size={Math.round(size * 0.5)} strokeWidth={1.9} />
     </span>
   )
@@ -82,6 +82,19 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
       <input type="checkbox" role="switch" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span className="track" />
     </span>
+  )
+}
+
+/** Przełącznik z widoczną etykietą (kliknięcie w tekst też przełącza). */
+export function ToggleRow({ checked, onChange, label, hint, className = '' }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: ReactNode; className?: string }) {
+  return (
+    <label className={`toggle-row ${className}`}>
+      <span className="grow">
+        <span className="small">{label}</span>
+        {hint && <span className="tiny muted" style={{ display: 'block' }}>{hint}</span>}
+      </span>
+      <Switch checked={checked} onChange={onChange} label={label} />
+    </label>
   )
 }
 

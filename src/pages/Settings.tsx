@@ -22,6 +22,9 @@ import { ENTITY_NAMES } from '../db/types'
 
 const ENTITY_LABELS: Record<string, string> = {
   accounts: 'Konta', categories: 'Kategorie', transactions: 'Transakcje', recurring: 'Płatności cykliczne', budgets: 'Budżety', settings: 'Ustawienia', templates: 'Szablony', rules: 'Reguły', goals: 'Cele', debts: 'Długi i pożyczki',
+  reports: 'Własne raporty',
+  history: 'Historia zmian',
+  words: 'Słownik szybkiego wpisu',
 }
 
 export default function SettingsPage() {
@@ -144,6 +147,10 @@ export default function SettingsPage() {
             </select>
           </div>
           <AccentRow />
+          <Link className="setting-row link-row" to="/wyglad" data-testid="link-appearance">
+            <div className="grow"><div>Więcej opcji wyglądu</div><div className="small muted">Tło, wzory, zaokrąglenia, gęstość, skala, czcionka, karty, ikony, kolory kwot, menu i dolny pasek, własne motywy.</div></div>
+            <ChevronRight size={18} className="faint" />
+          </Link>
         </div>
 
         <h2>Pulpit</h2>
@@ -320,7 +327,7 @@ function RateRow({ code, base, value, onSave }: { code: string; base: string; va
 }
 
 /** Kolor akcentu: gotowe zestawy i dowolny kolor z próbnika (ustawienie tego urządzenia). */
-function AccentRow() {
+export function AccentRow() {
   const [accent, setAccent] = useAccent()
   const [theme] = useThemeMode()
   const t = resolveTheme(theme)

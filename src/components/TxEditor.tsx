@@ -1,6 +1,8 @@
 /** Globalny kontekst: formularz transakcji i okno szczegółów dostępne z każdego ekranu. */
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
-import { Copy, Pencil, Trash2, Zap } from 'lucide-react'
+import { Copy, History, Pencil, Trash2, Zap } from 'lucide-react'
+import { applyState } from '../lib/history'
+import { ChangeItem, useHistory } from './History'
 import type { Transaction } from '../db/types'
 import { TYPE_LABELS } from '../db/types'
 import { db } from '../db/db'
@@ -12,7 +14,7 @@ import { formatDate, todayISO } from '../lib/dates'
 import { FREQUENCY_LABELS } from '../db/types'
 import { categoryLabel } from './CategoryPicker'
 import { TxForm } from './TxForm'
-import { Modal, Money, useConfirm, useToast } from './ui'
+import { errorMessage, Modal, Money, useConfirm, useToast } from './ui'
 
 interface Editor {
   openNew: (initial?: Partial<Transaction>) => void
@@ -81,7 +83,7 @@ function TxDetail({ id, onClose }: { id: string; onClose: () => void }) {
         ? {
             label: 'Cofnij',
             onClick: () => {
-              void db.transactions.put({ ...backup, updatedAt: Date.now(), dirty: 1, deleted: 0 })
+              void applyState(backup.id, backup, null).catch((e) => toast(errorMessage(e), { kind: 'error' }))
             },
           }
         : undefined,
@@ -147,6 +149,7 @@ function TxDetail({ id, onClose }: { id: string; onClose: () => void }) {
             ))}
           </tbody>
         </table>
+        <TxHistoryToggle txId={t.id} />
         {!hasTemplate && (
           <button className="btn sm ghost" type="button" onClick={() => void makeTemplate()} data-testid="tx-make-template">
             <Zap size={15} /> Utwórz szablon z tej operacji
@@ -154,5 +157,23 @@ function TxDetail({ id, onClose }: { id: string; onClose: () => void }) {
         )}
       </div>
     </Modal>
+  )
+}
+
+function TxHistoryToggle({ txId }: { txId: string }) {
+  const list = useHistory(txId)
+  const [open, setOpen] = useState(false)
+  if (!list || list.length === 0) return null
+  return (
+    <div className="stack-sm">
+      <button className="btn sm ghost" type="button" onClick={() => setOpen(!open)} data-testid="tx-history">
+        <History size={15} /> Historia zmian ({list.length})
+      </button>
+      {open && (
+        <div className="stack-sm">
+          {list.map((c) => <ChangeItem key={c.id} c={c} showTitle={false} />)}
+        </div>
+      )}
+    </div>
   )
 }

@@ -20,7 +20,7 @@ create table if not exists public.records (
 -- Dozwolone encje (osobne ograniczenie, aby można je było rozszerzać przy kolejnych wersjach).
 alter table public.records drop constraint if exists records_entity_check;
 alter table public.records add constraint records_entity_check
-  check (entity in ('accounts','categories','transactions','recurring','budgets','settings','templates','rules','goals','debts'));
+  check (entity in ('accounts','categories','transactions','recurring','budgets','settings','templates','rules','goals','debts','reports','history','words'));
 
 create index if not exists records_user_server_updated_idx
   on public.records (user_id, server_updated_at);

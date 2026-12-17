@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useMemo, useState, type FormEvent } from 'react'
 import { ArrowRight, Pencil, Sparkles } from 'lucide-react'
 import { useData } from '../state/data'
@@ -26,11 +27,11 @@ export function quickToInitial(r: QuickEntryResult) {
 }
 
 export function useQuickEntryParser(text: string) {
-  const { accounts, categories, templates, rules, transactions } = useData()
+  const { accounts, categories, templates, rules, transactions, words } = useData()
   const today = useToday()
   return useMemo(
-    () => parseQuickEntry(text, { accounts, categories, templates, rules, history: transactions, today, lastAccountId: getLastAccount() }),
-    [text, accounts, categories, templates, rules, transactions, today],
+    () => parseQuickEntry(text, { accounts, categories, templates, rules, history: transactions, today, lastAccountId: getLastAccount(), words }),
+    [text, accounts, categories, templates, rules, transactions, today, words],
   )
 }
 
@@ -151,6 +152,9 @@ export function QuickEntryBar({ className = '', autoFocus }: { className?: strin
             r.hints.length > 0 && <span className="tiny faint">Rozpoznano: {r.hints.join(', ')}</span>
           )}
         </>
+      )}
+      {!text.trim() && (
+        <Link className="tiny" to="/slownik" style={{ alignSelf: 'flex-start' }} data-testid="qe-words-link">Własne skróty i słowa (np. „b” = Biedronka + Jedzenie)</Link>
       )}
     </form>
   )

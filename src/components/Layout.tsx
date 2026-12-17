@@ -1,33 +1,22 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import {
-  ArrowLeftRight, CalendarDays, ChartPie, CloudCog, FileText, HandCoins, House, List, Menu, Minus, PiggyBank, Plus, Repeat, Search, Settings,
-  SlidersHorizontal, Sparkles, Tags, Target, Wallet, Zap,
-} from 'lucide-react'
+import { ArrowLeftRight, Menu, Minus, Palette, Plus, Search, Sparkles } from 'lucide-react'
 import { getSyncState, subscribeSync, type SyncState } from '../sync/sync'
 import { useTxEditor } from './TxEditor'
 import { Modal } from './ui'
 import { CommandPalette, openPalette } from './CommandPalette'
 import { TemplateIcon, useTemplateActions } from './QuickAdd'
 import { useData } from '../state/data'
+import { useAppearance, useMenu, type ResolvedNavItem } from '../state/appearance'
+import { navItemForPath } from '../lib/navItems'
+import { emojiOf, getIcon, isEmojiIcon } from '../lib/icons'
 
-const NAV = [
-  { to: '/', label: 'Pulpit', icon: House, end: true },
-  { to: '/transakcje', label: 'Transakcje', icon: List },
-  { to: '/konta', label: 'Konta', icon: Wallet },
-  { to: '/kalendarz', label: 'Kalendarz', icon: CalendarDays },
-  { to: '/raporty', label: 'Wykresy i raporty', icon: ChartPie },
-  { to: '/raport', label: 'Raport / PDF', icon: FileText },
-  { to: '/budzety', label: 'Budżety', icon: Target },
-  { to: '/cele', label: 'Cele', icon: PiggyBank },
-  { to: '/dlugi', label: 'Długi i pożyczki', icon: HandCoins },
-  { to: '/kategorie', label: 'Kategorie', icon: Tags },
-  { to: '/cykliczne', label: 'Regularne płatności', icon: Repeat },
-  { to: '/szablony', label: 'Szablony', icon: Zap },
-  { to: '/zaawansowane', label: 'Zaawansowane', icon: SlidersHorizontal },
-  { to: '/ustawienia', label: 'Ustawienia', icon: Settings },
-  { to: '/synchronizacja', label: 'Synchronizacja', icon: CloudCog },
-]
+/** Ikona pozycji menu: własna (z rejestru ikon lub emoji) albo domyślna. */
+export function NavIcon({ item, size }: { item: Pick<ResolvedNavItem, 'icon' | 'Icon'>; size: number }) {
+  if (item.icon && isEmojiIcon(item.icon)) return <span className="nav-emoji" style={{ fontSize: size - 2, width: size, height: size }} aria-hidden>{emojiOf(item.icon)}</span>
+  const I = item.icon ? getIcon(item.icon) : item.Icon
+  return <I size={size} />
+}
 
 export function useSync(): SyncState {
   return useSyncExternalStore(subscribeSync, getSyncState)
@@ -72,10 +61,15 @@ export function SyncBadge({ compact }: { compact?: boolean }) {
 }
 
 export function PageHeader({ title, actions, back }: { title: ReactNode; actions?: ReactNode; back?: ReactNode }) {
+  const loc = useLocation()
+  const a = useAppearance()
+  // Własna nazwa z menu zastępuje tytuł ekranu (tylko na głównym ekranie danej pozycji).
+  const item = a.titles ? navItemForPath(loc.pathname) : undefined
+  const custom = item && item.to === loc.pathname ? a.menu.names[item.key] : undefined
   return (
     <header className="topbar">
       {back}
-      <h1 className="ellipsis">{title}</h1>
+      <h1 className="ellipsis">{custom || title}</h1>
       {actions}
       <span className="mobile-only row" style={{ gap: 2 }}>
         <button className="icon-btn" type="button" onClick={openPalette} aria-label="Szukaj" title="Szukaj" data-testid="search-btn-mobile">
@@ -94,16 +88,33 @@ export function Layout() {
   const fab = useLongPress(() => setFabMenu(true), () => openNew())
   const loc = useLocation()
   const nav = useNavigate()
+  const menu = useMenu()
+  const { bottom } = useAppearance()
   // Nowy ekran zaczyna się od góry.
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [loc.pathname])
-  const inMore = [
-    '/kalendarz', '/raport', '/kategorie', '/cykliczne', '/budzety', '/cele', '/dlugi', '/szablony', '/zaawansowane', '/reguly', '/import',
-    '/przeplywy', '/ustawienia', '/synchronizacja',
-  ].some((p) =>
-    loc.pathname.startsWith(p),
-  )
+  const byKey = new Map(menu.map((m) => [m.key, m]))
+  const current = navItemForPath(loc.pathname)
+  const inMore = !current || !bottom.includes(current.key)
+  const slot = (k: string) => {
+    if (k === 'more') {
+      return (
+        <button key="more" type="button" className={`nav-btn ${inMore ? 'active' : ''}`} onClick={() => setMore(true)} data-testid="nav-more">
+          <Menu size={22} />
+          <span className="nav-label">Więcej</span>
+        </button>
+      )
+    }
+    const m = byKey.get(k)
+    if (!m) return null
+    return (
+      <NavLink key={k} to={m.to} end={m.end} data-testid={`bottom-${k}`}>
+        <NavIcon item={m} size={22} />
+        <span className="nav-label ellipsis">{m.label}</span>
+      </NavLink>
+    )
+  }
   return (
     <div className="app">
       <aside className="sidebar" aria-label="Nawigacja główna">
@@ -117,10 +128,10 @@ export function Layout() {
         <button className="btn ghost search-btn" type="button" onClick={openPalette} data-testid="search-btn">
           <Search size={17} /> <span className="grow" style={{ textAlign: 'left' }}>Szukaj</span> <kbd>Ctrl K</kbd>
         </button>
-        {NAV.map(({ to, label, icon: Icon, end }) => (
-          <NavLink key={to} to={to} end={end} className="nav-link">
-            <Icon size={19} />
-            {label}
+        {menu.filter((m) => m.visible).map((m) => (
+          <NavLink key={m.key} to={m.to} end={m.end} className="nav-link">
+            <NavIcon item={m} size={19} />
+            <span className="ellipsis">{m.label}</span>
           </NavLink>
         ))}
         <div className="spacer" />
@@ -132,25 +143,11 @@ export function Layout() {
       </main>
 
       <nav className="bottom-nav" aria-label="Nawigacja">
-        <NavLink to="/" end>
-          <House size={22} />
-          Pulpit
-        </NavLink>
-        <NavLink to="/transakcje">
-          <List size={22} />
-          Transakcje
-        </NavLink>
+        {bottom.slice(0, 2).map(slot)}
         <button className="fab" type="button" aria-label="Dodaj operację (przytrzymaj, aby zobaczyć skróty)" {...fab} data-testid="add-tx">
           <Plus size={28} />
         </button>
-        <NavLink to="/konta">
-          <Wallet size={22} />
-          Konta
-        </NavLink>
-        <button type="button" className={`nav-btn ${inMore ? 'active' : ''}`} onClick={() => setMore(true)}>
-          <Menu size={22} />
-          Więcej
-        </button>
+        {bottom.slice(2, 4).map(slot)}
       </nav>
 
       {fabMenu && <FabMenu onClose={() => setFabMenu(false)} />}
@@ -158,24 +155,35 @@ export function Layout() {
 
       {more && (
         <Modal title="Menu" onClose={() => setMore(false)}>
-          <div className="card flush list">
-            {NAV.filter((n) => !['/', '/transakcje', '/konta'].includes(n.to)).map(({ to, label, icon: Icon }) => (
+          <div className="card flush list" data-testid="more-menu">
+            {menu.filter((m) => m.visible && !bottom.includes(m.key)).map((m) => (
               <button
-                key={to}
+                key={m.key}
                 type="button"
                 className="list-item"
                 onClick={() => {
                   setMore(false)
-                  nav(to)
+                  nav(m.to)
                 }}
               >
                 <span className="cat-icon" style={{ width: 38, height: 38, background: 'var(--surface-3)', color: 'var(--accent)' }}>
-                  <Icon size={19} />
+                  <NavIcon item={m} size={19} />
                 </span>
-                <span className="grow title">{label}</span>
+                <span className="grow title">{m.label}</span>
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className="btn ghost sm"
+            style={{ marginTop: 10 }}
+            onClick={() => {
+              setMore(false)
+              nav('/wyglad#menu')
+            }}
+          >
+            <Palette size={16} /> Dostosuj menu i wygląd
+          </button>
         </Modal>
       )}
     </div>

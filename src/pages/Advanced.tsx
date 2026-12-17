@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeftRight, CalendarDays, ChevronRight, Copy, FileText, FileUp, HandCoins, PiggyBank, Repeat, Shuffle, TrendingUp, Wand2, Zap } from 'lucide-react'
+import { ArrowLeftRight, BookA, CalendarDays, ChartColumn, ChevronRight, Copy, FileText, FileUp, HandCoins, History, Palette, PiggyBank, Repeat, Shuffle, TrendingUp, Wand2, Zap } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
 import { CumulativeArea } from '../components/Charts'
 import { categoryLabel } from '../components/CategoryPicker'
@@ -27,8 +27,12 @@ function loadIgnored(): Set<string> {
 }
 
 export default function Advanced() {
-  const { templates, rules } = useData()
+  const { templates, rules, reports, words } = useData()
   const tools = [
+    { to: '/moje-raporty', icon: ChartColumn, title: 'Moje raporty', sub: `${reports.length} własnych raportów – dowolne wykresy, porównanie okresów, Excel/CSV` },
+    { to: '/historia', icon: History, title: 'Historia zmian', sub: 'Każda edycja i usunięcie operacji – z cofaniem' },
+    { to: '/slownik', icon: BookA, title: 'Słownik szybkiego wpisu', sub: `${words.length} skrótów i słów – np. „b” = Biedronka + Jedzenie` },
+    { to: '/wyglad', icon: Palette, title: 'Wygląd i menu', sub: 'Tło, kształty, czcionka, gęstość, własne nazwy i kolejność menu' },
     { to: '/cele', icon: PiggyBank, title: 'Cele oszczędnościowe', sub: 'Postęp, termin i sugerowana kwota miesięczna' },
     { to: '/dlugi', icon: HandCoins, title: 'Długi i pożyczki', sub: 'Kto, ile, do kiedy – ze spłatami częściowymi' },
     { to: '/kalendarz', icon: CalendarDays, title: 'Kalendarz', sub: 'Wydatki każdego dnia i nadchodzące płatności' },

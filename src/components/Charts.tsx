@@ -5,19 +5,19 @@
  */
 import { useState } from 'react'
 import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
 import type { CategorySlice, SeriesPoint } from '../lib/finance'
 import { currencyDecimals, formatMoney, formatPercent } from '../lib/money'
 import { CatIcon, Money } from './ui'
 
-function compactTick(currency: string) {
+export function compactTick(currency: string) {
   const d = currencyDecimals(currency)
   const f = new Intl.NumberFormat('pl-PL', { notation: 'compact', maximumFractionDigits: 1 })
   return (v: number) => f.format(v / 10 ** d)
 }
 
-const axisProps = {
+export const axisProps = {
   tickLine: false,
   axisLine: false,
   tick: { fill: 'var(--text-3)', fontSize: 11.5 },
@@ -249,6 +249,59 @@ export function CategoryDonut({
             </div>
           </button>
         ))}
+      </div>
+    </div>
+  )
+}
+
+/** Saldo dzień po dniu: linia ciągła = rzeczywiste, przerywana = prognoza. */
+export function ForecastChart({
+  data, currency, ariaLabel,
+}: {
+  data: { label: string; actual: number | null; forecast: number | null }[]
+  currency: string
+  ariaLabel: string
+}) {
+  const tick = compactTick(currency)
+  const interval = data.length > 16 ? Math.ceil(data.length / 8) - 1 : 0
+  const hasForecast = data.some((d) => d.forecast !== null)
+  const hasNeg = data.some((d) => (d.actual ?? 0) < 0 || (d.forecast ?? 0) < 0)
+  return (
+    <div>
+      {hasForecast && (
+        <div className="legend" style={{ marginBottom: 8 }}>
+          <span><i style={{ background: 'var(--accent)' }} />Saldo rzeczywiste</span>
+          <span><i style={{ background: 'repeating-linear-gradient(90deg, var(--accent) 0 4px, transparent 4px 7px)' }} />Prognoza</span>
+        </div>
+      )}
+      <div className="chart" role="img" aria-label={ariaLabel} data-testid="forecast-chart">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={data} margin={{ top: 6, right: 6, bottom: 0, left: 0 }}>
+            <CartesianGrid vertical={false} stroke="var(--grid)" strokeWidth={1} />
+            <XAxis dataKey="label" {...axisProps} interval={interval} minTickGap={4} />
+            <YAxis {...axisProps} width={48} tickFormatter={tick} />
+            {hasNeg && <ReferenceLine y={0} stroke="var(--neg)" strokeDasharray="3 3" />}
+            <Tooltip
+              cursor={{ stroke: 'var(--text-3)', strokeWidth: 1 }}
+              content={({ active, payload }) => {
+                if (!active || !payload?.length) return null
+                const p = payload[0].payload as { label: string; actual: number | null; forecast: number | null }
+                const v = p.actual ?? p.forecast
+                return (
+                  <div className="chart-tooltip">
+                    <div className="t">{p.label}</div>
+                    <div className="row between" style={{ gap: 16 }}>
+                      <span>{p.actual !== null ? 'Saldo' : 'Prognoza'}</span>
+                      <b className="amount">{formatMoney(Number(v ?? 0), currency)}</b>
+                    </div>
+                  </div>
+                )
+              }}
+            />
+            <Line type="stepAfter" dataKey="actual" stroke="var(--accent)" strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false} activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }} />
+            <Line type="stepAfter" dataKey="forecast" stroke="var(--accent)" strokeWidth={2} strokeDasharray="5 4" dot={false} isAnimationActive={false} connectNulls={false} activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }} />
+          </LineChart>
+        </ResponsiveContainer>
       </div>
     </div>
   )

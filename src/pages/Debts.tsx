@@ -1,7 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { CalendarClock, CircleCheck, HandCoins, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { CalendarClock, CircleCheck, HandCoins, ListOrdered, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { draftToPlan, planToDraft, PlanEditor, ScheduleTable } from '../components/LoanPlan'
 import { PageHeader } from '../components/Layout'
-import { Empty, errorMessage, Field, Modal, Money, Segmented, Switch, useConfirm, useToast } from '../components/ui'
+import { Empty, errorMessage, Field, Modal, Money, Segmented, ToggleRow, useConfirm, useToast } from '../components/ui'
 import { plural } from '../components/AccountFlows'
 import { useData } from '../state/data'
 import { getLastAccount, useToday } from '../state/prefs'
@@ -96,6 +97,7 @@ function DebtCard({ s, onEdit, onPay }: { s: DebtStatus; onEdit: () => void; onP
   const confirm = useConfirm()
   const d = s.debt
   const [open, setOpen] = useState(false)
+  const [sched, setSched] = useState(false)
   async function toggleSettled() {
     await saveRecord('debts', { ...strip(d), settled: !d.settled })
     toast(d.settled ? 'Otwarto ponownie' : 'Oznaczono jako rozliczone')
@@ -119,12 +121,12 @@ function DebtCard({ s, onEdit, onPay }: { s: DebtStatus; onEdit: () => void; onP
         <div style={{ width: `${s.percent}%` }} />
       </div>
       <div className="row between small">
-        <span>Spłacono <b><Money value={s.paid} currency={d.currency} /></b> z <Money value={d.amount} currency={d.currency} /></span>
+        <span>Spłacono <b><Money value={s.paid} currency={d.currency} /></b> z <Money value={s.due} currency={d.currency} /></span>
         <span className="muted">{formatPercent(s.percent, 0)}</span>
       </div>
       <div className="row wrap small" style={{ gap: 8 }}>
         {s.closed ? (
-          <span className="badge pos"><CircleCheck size={13} /> Rozliczone{d.settled && s.paid < d.amount ? ' (zamknięte ręcznie)' : ''}</span>
+          <span className="badge pos"><CircleCheck size={13} /> Rozliczone{d.settled && s.paid < s.due ? ' (zamknięte ręcznie)' : ''}</span>
         ) : (
           <span>Pozostało <b><Money value={s.remaining} currency={d.currency} /></b></span>
         )}
@@ -137,6 +139,23 @@ function DebtCard({ s, onEdit, onPay }: { s: DebtStatus; onEdit: () => void; onP
           </span>
         )}
       </div>
+      {s.loan && !s.closed && (
+        <div className="small stack-xs" data-testid="debt-loan">
+          {s.loan.next && (
+            <span>
+              Najbliższa rata: <b><Money value={s.loan.next.total - s.loan.next.paid} currency={d.currency} /></b> · {formatDate(s.loan.next.date, settings.dateFormat)}
+            </span>
+          )}
+          {s.loan.overdueCount > 0 && (
+            <span className="badge neg">Zaległe raty: {s.loan.overdueCount} (<Money value={s.loan.overdueAmount} currency={d.currency} />)</span>
+          )}
+          <span className="tiny muted">
+            Kapitał <Money value={s.loan.totalPrincipal} currency={d.currency} /> · odsetki <Money value={s.loan.totalInterest} currency={d.currency} />
+            {s.loan.totalFee > 0 && <> · opłaty <Money value={s.loan.totalFee} currency={d.currency} /></>}
+            {d.plan && d.plan.kind !== 'custom' && <> · {(d.plan.rateBp / 100).toLocaleString('pl-PL')}% rocznie</>}
+          </span>
+        </div>
+      )}
       {d.note && <div className="small muted">{d.note}</div>}
       <div className="row wrap" style={{ gap: 8 }}>
         {!s.closed && <button className="btn sm primary" type="button" onClick={() => onPay()} data-testid="debt-pay"><Plus size={15} /> Spłata</button>}
@@ -146,7 +165,13 @@ function DebtCard({ s, onEdit, onPay }: { s: DebtStatus; onEdit: () => void; onP
         {d.payments.length > 0 && (
           <button className="btn sm ghost" type="button" onClick={() => setOpen(!open)}>Spłaty ({d.payments.length})</button>
         )}
+        {s.loan && (
+          <button className="btn sm ghost" type="button" onClick={() => setSched(!sched)} data-testid="debt-schedule">
+            <ListOrdered size={15} /> Harmonogram ({s.loan.rows.length})
+          </button>
+        )}
       </div>
+      {sched && s.loan && <ScheduleTable s={s.loan} currency={d.currency} dateFormat={settings.dateFormat} />}
       {open && (
         <div className="card flush list inset">
           {[...d.payments].sort((a, b) => b.date.localeCompare(a.date)).map((p) => (
@@ -173,7 +198,7 @@ function AccountTxOption({
   const { accounts } = useData()
   return (
     <div className="stack-sm">
-      <Switch checked={on} onChange={setOn} label={label} />
+      <ToggleRow checked={on} onChange={setOn} label={label} />
       {on && (
         <Field label="Konto" hint="Operacja dostanie tag #pożyczka i nie będzie miała kategorii — możesz ją później dowolnie zmienić.">
           <select className="input" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
@@ -215,6 +240,8 @@ function DebtForm({ d, direction, onClose }: { d?: Debt; direction?: Debt['direc
   const [withTx, setWithTx] = useState(false)
   const [accountId, setAccountId] = useState(useDefaultAccount())
   const [error, setError] = useState<string | null>(null)
+  const [usePlan, setUsePlan] = useState(!!d?.plan)
+  const [planDraft, setPlanDraft] = useState(() => planToDraft(d?.plan, dec, d?.date ?? todayISO()))
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -223,10 +250,12 @@ function DebtForm({ d, direction, onClose }: { d?: Debt; direction?: Debt['direc
     if (a == null || a <= 0) return setError('Podaj kwotę.')
     if (!isValidISODate(date)) return setError('Nieprawidłowa data.')
     if (withTx && accountsById.get(accountId)?.currency !== currency) return setError('Waluta konta musi być taka sama jak waluta pożyczki.')
+    const plan = usePlan ? draftToPlan(planDraft, dec) : null
+    if (typeof plan === 'string') return setError(`Harmonogram: ${plan}`)
     try {
       await saveRecord('debts', {
         id: d?.id, direction: dir, person, title, amount: a, currency, date, dueDate: dueDate || null,
-        payments: d?.payments ?? [], settled, note,
+        payments: d?.payments ?? [], settled, note, plan,
       })
       if (withTx) {
         await recordAccountTx(dir === 'lent' ? 'expense' : 'income', accountId, a, date, `Pożyczka: ${person.trim()}${title.trim() ? ` – ${title.trim()}` : ''}`)
@@ -282,7 +311,11 @@ function DebtForm({ d, direction, onClose }: { d?: Debt; direction?: Debt['direc
         <Field label="Notatka">
           <textarea className="input" rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} />
         </Field>
-        {d && <Switch checked={settled} onChange={setSettled} label="Rozliczone (zamknij niezależnie od spłat)" />}
+        <ToggleRow checked={usePlan} onChange={setUsePlan} label="Spłata w ratach (harmonogram z odsetkami)" />
+        {usePlan && (
+          <PlanEditor draft={planDraft} setDraft={setPlanDraft} amount={parseAmount(amount, dec)} currency={currency} dec={dec} dateFormat={settings.dateFormat} />
+        )}
+        {d && <ToggleRow checked={settled} onChange={setSettled} label="Rozliczone (zamknij niezależnie od spłat)" />}
         {!d && (
           <AccountTxOption
             on={withTx}
@@ -303,7 +336,10 @@ function PaymentForm({ debt, payment, onClose }: { debt: Debt; payment?: DebtPay
   const toast = useToast()
   const dec = currencyDecimals(debt.currency)
   const s = debtStatus(debt, todayISO())
-  const [amount, setAmount] = useState(payment ? minorToInput(payment.amount, dec) : minorToInput(s.remaining, dec))
+  const firstOpen = s.loan?.rows.find((r) => r.state !== 'paid')
+  const [amount, setAmount] = useState(
+    payment ? minorToInput(payment.amount, dec) : minorToInput(firstOpen ? firstOpen.total - firstOpen.paid : s.remaining, dec),
+  )
   const [date, setDate] = useState(payment?.date ?? todayISO())
   const [note, setNote] = useState(payment?.note ?? '')
   const [withTx, setWithTx] = useState(false)
@@ -325,7 +361,7 @@ function PaymentForm({ debt, payment, onClose }: { debt: Debt; payment?: DebtPay
         await recordAccountTx(debt.direction === 'lent' ? 'income' : 'expense', accountId, a, date, `Spłata pożyczki: ${debt.person}`)
       }
       const paid = payments.reduce((x, p) => x + p.amount, 0)
-      toast(paid >= debt.amount ? 'Spłacono w całości' : 'Zapisano spłatę')
+      toast(paid >= s.due ? 'Spłacono w całości' : 'Zapisano spłatę')
       onClose()
     } catch (err) {
       setError(errorMessage(err))

@@ -4,7 +4,7 @@
  * Rozpoznaje: kwotę, rodzaj (wydatek / przychód / przelew), kategorię, konto, datę i szablon.
  * Wszystko, czego nie rozpoznano, staje się tytułem. Nic nie jest zapisywane bez podglądu.
  */
-import type { Account, Category, Rule, Template, Transaction, TransactionType } from '../db/types'
+import type { Account, Category, QuickWord, Rule, Template, Transaction, TransactionType } from '../db/types'
 import { autoCategory, templateTitle } from './automation'
 import { addDays, isValidISODate, makeISO, parseISO, type ISODate } from './dates'
 import { currencyDecimals, parseAmount } from './money'
@@ -17,6 +17,8 @@ export interface QuickEntryContext {
   history: Transaction[]
   today: ISODate
   lastAccountId: string | null
+  /** Własny słownik: skróty oraz dodatkowe słowa dla kont i kategorii */
+  words?: QuickWord[]
 }
 
 export interface QuickEntryResult {
@@ -133,11 +135,39 @@ export function parseQuickEntry(text: string, ctx: QuickEntryContext): QuickEntr
     if (d) { date = d; t.used = true; if (d !== ctx.today) hints.push('data z tekstu') }
   }
 
-  // 2. Konta: „z X” / „na X” albo pełna nazwa konta
+  const words = (ctx.words ?? []).filter((w) => w.enabled && w.deleted !== 1)
   const accounts = ctx.accounts.filter((a) => !a.archived && a.deleted !== 1)
   let accountId: string | null = null
   let toAccountId: string | null = null
-  const byLength = [...accounts].sort((a, b) => b.name.length - a.name.length)
+  let categoryId: string | null = null
+  const shortcutTitles: string[] = []
+
+  // 1b. Własne skróty, np. „b” = Biedronka + Jedzenie
+  for (const t of tokens) {
+    if (t.used) continue
+    const w = words.find((x) => x.kind === 'shortcut' && normalize(x.word) === t.norm)
+    if (!w) continue
+    t.used = true
+    if (w.title.trim()) shortcutTitles.push(w.title.trim())
+    if (w.type && !typeExplicit) { type = w.type; typeExplicit = true }
+    if (amount === null && w.amount) amount = w.amount
+    if (!categoryId && w.categoryId && ctx.categories.some((c) => c.id === w.categoryId && c.deleted !== 1)) categoryId = w.categoryId
+    if (!accountId && w.accountId && accounts.some((a) => a.id === w.accountId)) accountId = w.accountId
+    if (!toAccountId && w.toAccountId && accounts.some((a) => a.id === w.toAccountId)) toAccountId = w.toAccountId
+    for (const tg of w.tags) if (!tags.includes(tg)) tags.push(tg)
+    hints.push(`skrót „${w.word}”`)
+  }
+  if (categoryId && !typeExplicit) {
+    const c = ctx.categories.find((x) => x.id === categoryId)
+    if (c) type = c.kind
+  }
+
+  // 2. Konta: „z X” / „na X”, pełna nazwa konta albo własne słowo konta
+  const accountNames = [
+    ...accounts.map((a) => ({ id: a.id, name: a.name })),
+    ...words.filter((w) => w.kind === 'account' && w.accountId && accounts.some((a) => a.id === w.accountId)).map((w) => ({ id: w.accountId!, name: w.word })),
+  ]
+  const byLength = accountNames.sort((a, b) => b.name.length - a.name.length)
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]
     if (t.used || !(FROM_WORDS.has(t.norm) || TO_WORDS.has(t.norm))) continue
@@ -164,13 +194,19 @@ export function parseQuickEntry(text: string, ctx: QuickEntryContext): QuickEntr
   }
   if (accountId) hints.push('konto z tekstu')
 
-  // 3. Kategoria (pełna nazwa lub początek słowa, min. 4 litery)
-  let categoryId: string | null = null
-  if (type !== 'transfer') {
+  // 3. Kategoria (pełna nazwa, własne słowo lub początek słowa, min. 4 litery)
+  if (type !== 'transfer' && !categoryId) {
     const kinds: ('expense' | 'income')[] = typeExplicit ? [type as 'expense' | 'income'] : ['expense', 'income']
-    const cats = ctx.categories
-      .filter((c) => !c.archived && c.deleted !== 1 && kinds.includes(c.kind))
-      .sort((a, b) => b.name.length - a.name.length)
+    const real = ctx.categories.filter((c) => !c.archived && c.deleted !== 1 && kinds.includes(c.kind))
+    const cats = [
+      ...real.map((c) => ({ id: c.id, name: c.name, kind: c.kind, label: c.name })),
+      ...words
+        .filter((w) => w.kind === 'category' && w.categoryId)
+        .flatMap((w) => {
+          const c = real.find((x) => x.id === w.categoryId)
+          return c ? [{ id: c.id, name: w.word, kind: c.kind, label: c.name }] : []
+        }),
+    ].sort((a, b) => b.name.length - a.name.length)
     for (const prefix of [false, true]) {
       for (const c of cats) {
         const idx = findPhrase(tokens, c.name, prefix)
@@ -178,24 +214,24 @@ export function parseQuickEntry(text: string, ctx: QuickEntryContext): QuickEntr
         // gdy poza nim nie ma innych słów (np. „kawa 12” → tytuł „kawa”, kategoria z reguł/historii).
         if (!idx) continue
         const others = tokens.filter((t, k) => !t.used && !idx.includes(k))
-        if (others.length === 0 && !prefix) {
+        if (others.length === 0 && !prefix && !shortcutTitles.length) {
           categoryId = c.id
           if (!typeExplicit) type = c.kind
-          hints.push(`kategoria „${c.name}”`)
+          hints.push(`kategoria „${c.label}”`)
           break
         }
-        if (others.length === 0) continue
+        if (others.length === 0 && !shortcutTitles.length) continue
         for (const k of idx) tokens[k].used = true
         categoryId = c.id
         if (!typeExplicit) type = c.kind
-        hints.push(`kategoria „${c.name}”`)
+        hints.push(`kategoria „${c.label}”`)
         break
       }
       if (categoryId) break
     }
   }
 
-  let title = tokens.filter((t) => !t.used).map((t) => t.raw).join(' ').trim()
+  let title = [...shortcutTitles, ...tokens.filter((t) => !t.used).map((t) => t.raw)].join(' ').trim()
 
   // 4. Szablon o pasującej nazwie lub tytule uzupełnia brakujące pola
   let templateId: string | null = null

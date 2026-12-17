@@ -126,6 +126,7 @@ describe('układ pulpitu', () => {
       { full: true, ids: ['quick'], right: [] },
       { full: false, ids: ['timeChart'], right: ['categories'] },
       { full: false, ids: ['recent'], right: ['upcoming', 'budgets', 'goals', 'debts'] },
+      { full: true, ids: ['reports'], right: [] },
     ])
     // Ukryta jedna z pary: druga zajmuje cały wiersz
     expect(layoutBlocks(['summary', 'timeChart'])).toEqual([

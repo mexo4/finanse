@@ -3,8 +3,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
-  ArrowLeftRight, ArrowRight, CalendarDays, ChartPie, CloudCog, FileText, HandCoins, House, List, Minus, PiggyBank, Plus, Repeat,
-  Search, Settings, SlidersHorizontal, Sparkles, Tags, Target, Wallet, Zap,
+  ArrowLeftRight, ArrowRight, BookA, CalendarDays, ChartColumn, ChartPie, CloudCog, FileText, HandCoins, History, House, List, Minus, Palette as PaletteIcon, PiggyBank,
+  Plus, Repeat, Search, Settings, SlidersHorizontal, Sparkles, Tags, Target, Wallet, Zap,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useData } from '../state/data'
@@ -17,6 +17,8 @@ import { useTemplateActions } from './QuickAdd'
 import { QuickEntryPreview, useQuickEntryParser, useQuickEntrySave } from './QuickEntry'
 import { CatIcon } from './ui'
 import { categoryLabel } from './CategoryPicker'
+import { useAppearance } from '../state/appearance'
+import { NAV_ITEMS } from '../lib/navItems'
 
 const OPEN_EVENT = 'finanse:palette'
 export function openPalette() {
@@ -29,7 +31,12 @@ export const PAGES: { to: string; label: string; icon: LucideIcon; kw?: string }
   { to: '/konta', label: 'Konta', icon: Wallet, kw: 'portfele salda' },
   { to: '/kalendarz', label: 'Kalendarz', icon: CalendarDays, kw: 'dni terminy' },
   { to: '/raporty', label: 'Wykresy i raporty', icon: ChartPie, kw: 'statystyki' },
-  { to: '/raport', label: 'Raport do druku / PDF', icon: FileText, kw: 'pdf drukuj roczny miesieczny porownanie' },
+  { to: '/raport', label: 'Raport do druku / PDF', icon: FileText, kw: 'pdf drukuj roczny miesieczny porownanie excel csv xlsx' },
+  { to: '/moje-raporty', label: 'Moje raporty (własne wykresy)', icon: ChartColumn, kw: 'wlasne raporty wykres porownanie okresow excel csv xlsx eksport' },
+  { to: '/moje-raporty/nowy', label: 'Nowy własny raport', icon: ChartColumn, kw: 'kreator raport wykres' },
+  { to: '/historia', label: 'Historia zmian operacji', icon: History, kw: 'cofnij zmiany edycje przywroc usuniete' },
+  { to: '/slownik', label: 'Słownik szybkiego wpisu', icon: BookA, kw: 'skroty slowa aliasy szybki wpis' },
+  { to: '/wyglad', label: 'Wygląd i motywy', icon: PaletteIcon, kw: 'motyw tlo czcionka zaokraglenia gestosc menu kolory ikony pasek' },
   { to: '/budzety', label: 'Budżety', icon: Target, kw: 'limity tygodniowe' },
   { to: '/cele', label: 'Cele oszczędnościowe', icon: PiggyBank, kw: 'oszczednosci skarbonka' },
   { to: '/dlugi', label: 'Długi i pożyczki', icon: HandCoins, kw: 'pozyczki dlug splaty' },
@@ -89,6 +96,7 @@ function Palette({ onClose }: { onClose: () => void }) {
   const { openNew, openDetail } = useTxEditor()
   const { openForm } = useTemplateActions()
   const parsed = useQuickEntryParser(q)
+  const menuNames = useAppearance().menu.names
   const saveQuick = useQuickEntrySave()
   // Stabilne referencje: lista wyników nie przelicza się przy każdym ruchu myszy.
   const fns = useRef({ saveQuick, onClose, openForm })
@@ -133,9 +141,14 @@ function Palette({ onClose }: { onClose: () => void }) {
       { key: 'a-tr', group: 'Akcje', icon: iconBox(ArrowLeftRight), title: 'Dodaj przelew między kontami', run: go(() => openNew({ type: 'transfer' })) },
     ]
     out.push(...(words.length ? actions.filter((a) => hit(String(a.title), 'nowa operacja')) : actions))
-    const pages = PAGES.filter((p) => !words.length || hit(p.label, p.kw))
-    out.push(...pages.slice(0, words.length ? 6 : 20).map((p) => ({
-      key: `p-${p.to}`, group: 'Ekrany', icon: iconBox(p.icon), title: p.label, run: go(() => nav(p.to)),
+    // Własne nazwy z menu (ekran „Wygląd”) też są wyszukiwane i wyświetlane.
+    const customName = (to: string) => {
+      const item = NAV_ITEMS.find((n) => n.to === to)
+      return item ? menuNames[item.key] : undefined
+    }
+    const pages = PAGES.filter((p) => !words.length || hit(p.label, `${p.kw ?? ''} ${customName(p.to) ?? ''}`))
+    out.push(...pages.slice(0, words.length ? 6 : 30).map((p) => ({
+      key: `p-${p.to}`, group: 'Ekrany', icon: iconBox(p.icon), title: customName(p.to) ?? p.label, run: go(() => nav(p.to)),
     })))
     if (!words.length) return out
 
@@ -199,7 +212,7 @@ function Palette({ onClose }: { onClose: () => void }) {
       out.push({ key: 'x-more', group: 'Operacje', icon: iconBox(Search), title: `Pokaż wszystkie wyniki dla „${q.trim()}”`, run: go(() => nav(txLink({ q: q.trim() }))) })
     }
     return out
-  }, [q, parsed, transactions, categories, categoriesById, accounts, accountsById, goals, debts, templates, settings, nav, openNew, openDetail])
+  }, [q, parsed, menuNames, transactions, categories, categoriesById, accounts, accountsById, goals, debts, templates, settings, nav, openNew, openDetail])
 
   useEffect(() => setSel(0), [q])
   useEffect(() => {
