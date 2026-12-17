@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, Copy, FileUp, Repeat, Shuffle, TrendingUp, Wand2, Zap } from 'lucide-react'
+import { ArrowLeftRight, ChevronRight, Copy, FileUp, Repeat, Shuffle, TrendingUp, Wand2, Zap } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
 import { CumulativeArea } from '../components/Charts'
 import { categoryLabel } from '../components/CategoryPicker'
@@ -31,6 +31,7 @@ export default function Advanced() {
   const tools = [
     { to: '/szablony', icon: Zap, title: 'Szablony operacji', sub: `${templates.length} szablonów – dodawanie jednym dotknięciem` },
     { to: '/reguly', icon: Wand2, title: 'Reguły kategoryzacji', sub: `${rules.length} reguł – kategoria dobierana z tytułu` },
+    { to: '/przeplywy', icon: ArrowLeftRight, title: 'Przepływy kont', sub: 'Ile wpłaciłeś i wypłaciłeś z każdego konta w okresie' },
     { to: '/import', icon: FileUp, title: 'Import wyciągu z banku', sub: 'Plik CSV z bankowości internetowej' },
     { to: '/cykliczne', icon: Repeat, title: 'Regularne płatności', sub: 'Abonamenty, pensja, kieszonkowe' },
   ]

@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, ArrowLeftRight, Coins, EyeOff, History, Inbox, Pencil, Plus } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ChartNoAxesColumn, Coins, EyeOff, History, Inbox, Pencil, Plus } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
 import { AccountForm } from '../components/AccountForm'
 import { CumulativeArea } from '../components/Charts'
 import { GroupedTxList } from '../components/TxList'
+import { AccountFlowsCard } from '../components/AccountFlows'
 import { CatIcon, Empty, Money } from '../components/ui'
 import { useTxEditor } from '../components/TxEditor'
 import { useData } from '../state/data'
@@ -40,12 +41,15 @@ export default function Accounts() {
         <div className="row small muted" style={{ justifyContent: 'center' }} title="Suma wszystkich kont, również niewliczanych do salda">
           <Coins size={15} /> <Money value={all.total} currency={fx.baseCurrency} />
         </div>
-        <div className="row" style={{ justifyContent: 'center', gap: 10, marginTop: 14 }}>
+        <div className="row wrap" style={{ justifyContent: 'center', gap: 10, marginTop: 14 }}>
           <button className="btn" type="button" onClick={() => nav(txLink({ type: 'transfer' }))}>
             <History size={18} /> Historia przelewów
           </button>
           <button className="btn" type="button" onClick={() => openNew({ type: 'transfer' })} disabled={active.length < 2} data-testid="new-transfer">
             <ArrowLeftRight size={18} /> Nowy przelew
+          </button>
+          <button className="btn" type="button" onClick={() => nav('/przeplywy')} data-testid="open-flows">
+            <ChartNoAxesColumn size={18} /> Przepływy
           </button>
         </div>
       </div>
@@ -148,6 +152,9 @@ export function AccountDetail() {
         <div className="card span-7">
           <div className="card-head"><h2>Saldo – ostatnie 90 dni</h2></div>
           <CumulativeArea data={history} dataKey="balance" currency={a.currency} name="Saldo" ariaLabel={`Saldo konta ${a.name} w czasie`} />
+        </div>
+        <div className="span-12">
+          <AccountFlowsCard account={a} />
         </div>
         <div className="span-12">
           <h2 style={{ fontSize: 15, margin: '4px 4px 0' }}>Historia operacji</h2>

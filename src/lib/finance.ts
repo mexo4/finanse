@@ -480,3 +480,89 @@ export function balanceHistory(
 }
 
 export const activeOnly = alive
+
+/* ---------------- Przepływy konta w okresie ---------------- */
+
+export interface CounterpartFlow {
+  /** Drugie konto przelewu */
+  accountId: string
+  /** Wpłynęło na konto z tamtego konta (w walucie konta) */
+  in: number
+  /** Wypłynęło z konta na tamto konto (w walucie konta) */
+  out: number
+  count: number
+}
+
+export interface AccountFlows {
+  /** Saldo na koniec dnia poprzedzającego okres */
+  opening: number
+  /** Saldo na koniec ostatniego dnia okresu */
+  closing: number
+  /** closing − opening */
+  change: number
+  transfersIn: number
+  transfersOut: number
+  /** Wpłaty przelewami − wypłaty przelewami */
+  netTransfers: number
+  income: number
+  expense: number
+  transferCount: number
+  counterparts: CounterpartFlow[]
+  /** Suma kontrolna: change = netTransfers + income − expense */
+}
+
+/**
+ * Ile pieniędzy wpłynęło na konto i z niego wypłynęło w okresie – z podziałem na przelewy
+ * (np. „ile wpłaciłem na konto maklerskie w 2026 roku”) oraz przychody i wydatki.
+ * Kwoty w walucie konta (przelew przychodzący liczony kwotą docelową).
+ */
+export function accountFlows(account: Account, txs: Transaction[], range: DateRange): AccountFlows {
+  const opening = accountBalance(account, txs, addDays(range.from, -1))
+  let transfersIn = 0
+  let transfersOut = 0
+  let income = 0
+  let expense = 0
+  let transferCount = 0
+  const parts = new Map<string, CounterpartFlow>()
+  const part = (id: string) => {
+    let p = parts.get(id)
+    if (!p) parts.set(id, (p = { accountId: id, in: 0, out: 0, count: 0 }))
+    return p
+  }
+  for (const t of txs) {
+    if (t.deleted === 1 || !inRange(t.date, range)) continue
+    if (t.type === 'transfer') {
+      if (t.accountId === account.id && t.toAccountId === account.id) continue
+      if (t.toAccountId === account.id) {
+        const v = t.toAmount ?? t.amount
+        transfersIn += v
+        transferCount++
+        const p = part(t.accountId)
+        p.in += v
+        p.count++
+      } else if (t.accountId === account.id) {
+        transfersOut += t.amount
+        transferCount++
+        const p = part(t.toAccountId ?? '?')
+        p.out += t.amount
+        p.count++
+      }
+    } else if (t.accountId === account.id) {
+      if (t.type === 'income') income += t.amount
+      else expense += t.amount
+    }
+  }
+  const closing = accountBalance(account, txs, range.to)
+  return {
+    opening,
+    closing,
+    change: closing - opening,
+    transfersIn,
+    transfersOut,
+    netTransfers: transfersIn - transfersOut,
+    income,
+    expense,
+    transferCount,
+    counterparts: [...parts.values()].sort((a, b) => b.in - b.out - (a.in - a.out) || b.count - a.count),
+  }
+}

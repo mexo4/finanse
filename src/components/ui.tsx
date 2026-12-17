@@ -4,7 +4,7 @@ import {
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { formatMoney } from '../lib/money'
-import { getIcon } from '../lib/icons'
+import { emojiOf, getIcon, isEmojiIcon } from '../lib/icons'
 
 /* ---------------- Kwota ---------------- */
 
@@ -32,6 +32,13 @@ export function Money({
 /* ---------------- Ikona kategorii / konta ---------------- */
 
 export function CatIcon({ icon, color, size = 40 }: { icon: string; color: string; size?: number }) {
+  if (isEmojiIcon(icon)) {
+    return (
+      <span className="cat-icon emoji" style={{ width: size, height: size, background: color, fontSize: Math.round(size * 0.52) }} aria-hidden>
+        {emojiOf(icon)}
+      </span>
+    )
+  }
   const Icon = getIcon(icon)
   return (
     <span className="cat-icon" style={{ width: size, height: size, background: color }} aria-hidden>

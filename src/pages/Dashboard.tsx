@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check, ChevronDown, ChevronRight, Coins, Eye, EyeOff, Inbox, Layers, Scale } from 'lucide-react'
 import { PageHeader, useSync } from '../components/Layout'
@@ -9,7 +9,9 @@ import { DueConfirmations, UpcomingPayments } from '../components/RecurringWidge
 import { CatIcon, Empty, Modal, Money, Switch } from '../components/ui'
 import { useTxEditor } from '../components/TxEditor'
 import { useData } from '../state/data'
-import { useDashboardScope, useHideBalance, usePeriod, useToday } from '../state/prefs'
+import {
+  useDashboardDefaultPeriod, useDashboardLayout, useDashboardScope, useHideBalance, usePeriod, useToday, type DashboardSection,
+} from '../state/prefs'
 import { byCategory, periodSummary, sortTransactions, timeSeries, totalBalance } from '../lib/finance'
 import { budgetStatuses } from '../lib/budgets'
 import { monthKey } from '../lib/dates'
@@ -19,11 +21,14 @@ import { InstallHint } from '../components/InstallHint'
 import { QuickAddCard } from '../components/QuickAdd'
 import type { Account } from '../db/types'
 import { getSupabaseConfig } from '../sync/client'
+import { layoutBlocks } from '../lib/dashboardLayout'
 
 export default function Dashboard() {
   const data = useData()
   const { accounts, transactions, categories, fx, balances, budgets } = data
-  const [period, setPeriod] = usePeriod('dashboard', 'week')
+  const [defaultKind] = useDashboardDefaultPeriod()
+  const [period, setPeriod] = usePeriod('dashboard', ['day', 'week', 'month', 'year'].includes(defaultKind) ? defaultKind : 'week')
+  const [layout] = useDashboardLayout()
   const nav = useNavigate()
   const { openNew } = useTxEditor()
   const ctx = { accounts, categories, fx }
@@ -57,19 +62,9 @@ export default function Dashboard() {
 
   if (!data.loaded) return null
 
-  return (
-    <>
-      <PageHeader title="Pulpit" />
-      <InstallHint />
-      {hasDemo && (
-        <div className="banner warn-box">
-          Wyświetlasz <b>dane demonstracyjne</b>. Możesz je usunąć w Ustawieniach → Dane.
-        </div>
-      )}
-      <SyncWarning />
-      <PeriodPicker value={period} onChange={setPeriod} />
-
-      <div className="dash-grid">
+  const sections: Record<DashboardSection, ReactNode> = {
+    summary: (
+      <Fragment key="summary">
         <div className="card hero span-5" data-testid="total-balance">
           <div className="row between">
             <button
@@ -133,12 +128,12 @@ export default function Dashboard() {
             <span className="v"><Money value={summary.net} currency={fx.baseCurrency} sign="always" color="auto" /></span>
           </button>
         </div>
-
-        <DueConfirmations className="span-12" />
-
-        <QuickAddCard className="span-12" />
-
-        <div className="card span-7">
+      </Fragment>
+    ),
+    due: <DueConfirmations key="due" className="span-12" />,
+    quick: <QuickAddCard key="quick" className="span-12" />,
+    timeChart: (
+        <div className="card">
           <div className="card-head">
             <h2>Wydatki w czasie{scopeAcc && <span className="muted small"> · {scopeAcc.name}</span>}</h2>
             <Link className="link" to="/raporty">Raporty</Link>
@@ -157,8 +152,9 @@ export default function Dashboard() {
             />
           )}
         </div>
-
-        <div className="card span-5">
+    ),
+    categories: (
+        <div className="card">
           <div className="card-head">
             <h2>Wydatki według kategorii{scopeAcc && <span className="muted small"> · {scopeAcc.name}</span>}</h2>
           </div>
@@ -175,8 +171,9 @@ export default function Dashboard() {
             />
           )}
         </div>
-
-        <div className="span-7">
+    ),
+    recent: (
+        <div>
           <div className="row between" style={{ margin: '4px 4px 0' }}>
             <h2 style={{ fontSize: 15 }}>Ostatnie operacje</h2>
             <Link className="small" to="/transakcje">Wszystkie</Link>
@@ -191,9 +188,9 @@ export default function Dashboard() {
             <GroupedTxList txs={recent} contextAccountId={scopeAcc?.id} />
           )}
         </div>
-
-        <div className="span-5 stack">
-          <UpcomingPayments />
+    ),
+    upcoming: <UpcomingPayments />,
+    budgets: (
           <div className="card">
             <div className="card-head">
               <h2>Budżety w tym miesiącu</h2>
@@ -219,7 +216,42 @@ export default function Dashboard() {
               </div>
             )}
           </div>
+    ),
+  }
+  const visible = layout.order.filter((id) => !layout.hidden.includes(id))
+
+  return (
+    <>
+      <PageHeader title="Pulpit" />
+      <InstallHint />
+      {hasDemo && (
+        <div className="banner warn-box">
+          Wyświetlasz <b>dane demonstracyjne</b>. Możesz je usunąć w Ustawieniach → Dane.
         </div>
+      )}
+      <SyncWarning />
+      <PeriodPicker value={period} onChange={setPeriod} />
+
+      <div className="dash-grid">
+        {layoutBlocks(visible).map((b) =>
+          b.full ? (
+            <Fragment key={b.ids.join('+')}>{b.ids.map((id) => sections[id])}</Fragment>
+          ) : (
+            <Fragment key={b.ids.join('+')}>
+              <div className={`dash-col ${b.right.length ? 'span-7' : 'span-12'}`}>{b.ids.map((id) => <Fragment key={id}>{sections[id]}</Fragment>)}</div>
+              {b.right.length > 0 && (
+                <div className="dash-col span-5">{b.right.map((id) => <Fragment key={id}>{sections[id]}</Fragment>)}</div>
+              )}
+            </Fragment>
+          ),
+        )}
+        {visible.length === 0 && (
+          <div className="card span-12">
+            <Empty title="Wszystkie sekcje pulpitu są ukryte">
+              <Link className="btn sm" to="/ustawienia">Ustawienia pulpitu</Link>
+            </Empty>
+          </div>
+        )}
       </div>
       {picker && (
         <ScopePicker

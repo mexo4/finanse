@@ -6,7 +6,7 @@ import { useData } from '../state/data'
 import { CURRENCIES, currencyDecimals, minorToInput, parseAmount } from '../lib/money'
 import { COLORS } from '../lib/icons'
 import { errorMessage, Field, Modal, Switch, useConfirm, useToast } from './ui'
-import { IconPicker } from './IconPicker'
+import { ColorPicker, IconPicker } from './IconPicker'
 
 const TYPE_ICON: Record<AccountType, string> = {
   bank: 'landmark', savings: 'piggy-bank', cash: 'banknote', investment: 'chart-line', spending: 'wallet', custom: 'credit-card',
@@ -110,11 +110,7 @@ export function AccountForm({ account, onClose, onDeleted }: { account?: Account
         </Field>
         <div className="stack-sm">
           <span className="small muted">Kolor i ikona</span>
-          <div className="swatches">
-            {COLORS.map((c) => (
-              <button key={c} type="button" className={color === c ? 'on' : ''} style={{ background: c }} onClick={() => setColor(c)} aria-label={`Kolor ${c}`} />
-            ))}
-          </div>
+          <ColorPicker value={color} onChange={setColor} />
           <IconPicker value={icon} onChange={setIcon} color={color} />
         </div>
         <div className="card flush">

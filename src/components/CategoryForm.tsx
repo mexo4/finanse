@@ -4,7 +4,7 @@ import type { Category, CategoryKind } from '../db/types'
 import { saveRecord } from '../db/repo'
 import { COLORS } from '../lib/icons'
 import { useData } from '../state/data'
-import { IconPicker } from './IconPicker'
+import { ColorPicker, IconPicker } from './IconPicker'
 import { CatIcon, errorMessage, Field, Modal, Segmented, useToast } from './ui'
 
 export function CategoryForm({
@@ -26,7 +26,7 @@ export function CategoryForm({
   const [kind, setKind] = useState<CategoryKind>(category?.kind ?? parentCat?.kind ?? defaultKind)
   const [name, setName] = useState(category?.name ?? '')
   const [parent, setParent] = useState(parentInit)
-  const [color, setColor] = useState(category?.color ?? parentCat?.color ?? COLORS[categories.length % COLORS.length])
+  const [color, setColor] = useState(category?.color ?? parentCat?.color ?? COLORS[categories.length % 8])
   const [icon, setIcon] = useState(category?.icon ?? parentCat?.icon ?? 'tag')
   const [error, setError] = useState<string | null>(null)
   const hasChildren = !!category && categories.some((c) => c.parentId === category.id)
@@ -81,11 +81,7 @@ export function CategoryForm({
             {parentOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </Field>
-        <div className="swatches">
-          {COLORS.map((c) => (
-            <button key={c} type="button" className={color === c ? 'on' : ''} style={{ background: c }} onClick={() => setColor(c)} aria-label={`Kolor ${c}`} />
-          ))}
-        </div>
+        <ColorPicker value={color} onChange={setColor} />
         <IconPicker value={icon} onChange={setIcon} color={color} />
         {error && <div className="error-box" role="alert">{error}</div>}
       </form>

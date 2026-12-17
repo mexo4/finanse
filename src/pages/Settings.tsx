@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ChevronRight, Download, FileJson, FileSpreadsheet, RotateCcw, Trash2, Upload } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, ChevronRight, Download, FileJson, FileSpreadsheet, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
-import { errorMessage, Modal, Segmented, useConfirm, useToast } from '../components/ui'
+import { errorMessage, Modal, Segmented, Switch, useConfirm, useToast } from '../components/ui'
 import { IOSInstallSteps, isIOS, isStandalone } from '../components/InstallHint'
 import { useData } from '../state/data'
-import { useThemeMode, type ThemeMode } from '../state/prefs'
+import {
+  ACCENTS, DASHBOARD_SECTIONS, accentColor, resolveTheme, useAccent, useDashboardDefaultPeriod, useDashboardLayout, useThemeMode,
+  type AccentKey, type DashboardSection, type ThemeMode,
+} from '../state/prefs'
 import { db } from '../db/db'
 import { saveRecord } from '../db/repo'
 import { createSnapshot, exportAll, importBackup, parseBackup, wipeAllData, type ImportMode, type ImportPreview } from '../db/backup'
@@ -140,7 +143,11 @@ export default function SettingsPage() {
               <option value="d MMM yyyy">13 gru 2026</option>
             </select>
           </div>
+          <AccentRow />
         </div>
+
+        <h2>Pulpit</h2>
+        <DashboardSettings />
 
         <h2>Waluty</h2>
         <div className="card flush">
@@ -312,3 +319,107 @@ function RateRow({ code, base, value, onSave }: { code: string; base: string; va
   )
 }
 
+/** Kolor akcentu: gotowe zestawy i dowolny kolor z próbnika (ustawienie tego urządzenia). */
+function AccentRow() {
+  const [accent, setAccent] = useAccent()
+  const [theme] = useThemeMode()
+  const t = resolveTheme(theme)
+  const custom = !(accent in ACCENTS)
+  return (
+    <div className="setting-row wrap-row">
+      <div className="grow"><div>Kolor akcentu</div><div className="small muted">Przyciski, zaznaczenia i wyróżnienia.</div></div>
+      <div className="swatches" role="radiogroup" aria-label="Kolor akcentu">
+        {(Object.keys(ACCENTS) as AccentKey[]).map((k) => (
+          <button
+            key={k}
+            type="button"
+            role="radio"
+            aria-checked={accent === k}
+            aria-label={ACCENTS[k].label}
+            title={ACCENTS[k].label}
+            className={accent === k ? 'on' : ''}
+            style={{ background: accentColor(k, t), display: 'grid', placeItems: 'center' }}
+            onClick={() => setAccent(k)}
+            data-testid={`accent-${k}`}
+          >
+            {accent === k && <Check size={16} color="#fff" />}
+          </button>
+        ))}
+        <label className={`swatch-custom ${custom ? 'on' : ''}`} style={custom ? { background: accent } : undefined} title="Własny kolor">
+          <input
+            type="color"
+            value={custom ? accent : '#3459d1'}
+            onChange={(e) => setAccent(e.target.value.toLowerCase() as `#${string}`)}
+            aria-label="Własny kolor akcentu"
+            data-testid="accent-custom"
+          />
+        </label>
+      </div>
+    </div>
+  )
+}
+
+/** Układ pulpitu: widoczność i kolejność sekcji, domyślny okres (ustawienia tego urządzenia). */
+function DashboardSettings() {
+  const [layout, setLayout] = useDashboardLayout()
+  const [defaultKind, setDefaultKind] = useDashboardDefaultPeriod()
+  const move = (id: DashboardSection, dir: -1 | 1) => {
+    const order = [...layout.order]
+    const i = order.indexOf(id)
+    const j = i + dir
+    if (j < 0 || j >= order.length) return
+    ;[order[i], order[j]] = [order[j], order[i]]
+    setLayout({ ...layout, order })
+  }
+  const toggle = (id: DashboardSection, on: boolean) =>
+    setLayout({ ...layout, hidden: on ? layout.hidden.filter((h) => h !== id) : [...layout.hidden, id] })
+  return (
+    <div className="card flush" data-testid="dashboard-settings">
+      <div className="setting-row">
+        <div className="grow"><div>Domyślny okres</div><div className="small muted">Okres pokazywany po otwarciu aplikacji.</div></div>
+        <select
+          className="input"
+          style={{ width: 'auto' }}
+          value={defaultKind}
+          onChange={(e) => {
+            setDefaultKind(e.target.value as typeof defaultKind)
+            // Pulpit od razu pokaże nowy domyślny okres.
+            try {
+              sessionStorage.removeItem('finanse.period.dashboard')
+            } catch {
+              /* ignoruj */
+            }
+          }}
+          aria-label="Domyślny okres pulpitu"
+          data-testid="dashboard-default-period"
+        >
+          <option value="day">Dzień</option>
+          <option value="week">Tydzień</option>
+          <option value="month">Miesiąc</option>
+          <option value="year">Rok</option>
+        </select>
+      </div>
+      {layout.order.map((id, i) => {
+        const on = !layout.hidden.includes(id)
+        return (
+          <div key={id} className="setting-row" data-testid="dashboard-section">
+            <div className="grow" style={{ opacity: on ? 1 : 0.55 }}><div>{DASHBOARD_SECTIONS[id]}</div></div>
+            <button className="icon-btn" type="button" aria-label={`Przesuń wyżej: ${DASHBOARD_SECTIONS[id]}`} disabled={i === 0} onClick={() => move(id, -1)}>
+              <ArrowUp size={17} />
+            </button>
+            <button className="icon-btn" type="button" aria-label={`Przesuń niżej: ${DASHBOARD_SECTIONS[id]}`} disabled={i === layout.order.length - 1} onClick={() => move(id, 1)}>
+              <ArrowDown size={17} />
+            </button>
+            <Switch checked={on} onChange={(v) => toggle(id, v)} label={`Pokaż: ${DASHBOARD_SECTIONS[id]}`} />
+          </div>
+        )
+      })}
+      <div className="setting-row">
+        <div className="grow small muted">Ustawienia wyglądu dotyczą tego urządzenia.</div>
+        <button className="btn sm" type="button" onClick={() => { setLayout(null); setDefaultKind('week') }} data-testid="dashboard-reset">
+          <RotateCcw size={15} /> Przywróć domyślne
+        </button>
+      </div>
+    </div>
+  )
+}

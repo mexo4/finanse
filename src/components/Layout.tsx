@@ -86,7 +86,7 @@ export function Layout() {
     window.scrollTo(0, 0)
   }, [loc.pathname])
   const inMore = [
-    '/raporty', '/kategorie', '/cykliczne', '/budzety', '/szablony', '/zaawansowane', '/reguly', '/import', '/ustawienia', '/synchronizacja',
+    '/raporty', '/kategorie', '/cykliczne', '/budzety', '/szablony', '/zaawansowane', '/reguly', '/import', '/przeplywy', '/ustawienia', '/synchronizacja',
   ].some((p) =>
     loc.pathname.startsWith(p),
   )

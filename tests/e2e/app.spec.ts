@@ -182,7 +182,7 @@ test('układ bez poziomego przewijania na wszystkich ekranach', async ({ page })
   await expect(page.getByRole('button', { name: 'Usuń demo' })).toBeVisible()
   for (const p of [
     '/', '/transakcje', '/konta', '/raporty', '/kategorie', '/cykliczne', '/budzety', '/szablony', '/reguly', '/import',
-    '/zaawansowane', '/ustawienia', '/synchronizacja',
+    '/zaawansowane', '/przeplywy', '/ustawienia', '/synchronizacja',
   ]) {
     await goto(page, p)
     await page.waitForLoadState('networkidle')
@@ -381,6 +381,106 @@ test('pulpit: wybór „Suma” lub jednego konta, ukrycie salda i bieżący okr
   await page.getByRole('button', { name: 'Poprzedni okres' }).click()
   await expect(page.getByTestId('period-label')).toHaveText('Poprzedni tydzień')
   expect(await page.evaluate(() => sessionStorage.getItem('finanse.period.dashboard'))).toBe('{"kind":"week","offset":-1}')
+})
+
+test('przepływy konta: wpłaty netto przelewami w okresie i zestawienie kont', async ({ page }) => {
+  await fresh(page)
+  await goto(page, '/konta')
+  await page.getByTestId('add-account').click()
+  await page.getByTestId('account-name').fill('Maklerskie')
+  await page.getByTestId('account-opening').fill('6000')
+  await page.getByTestId('account-save').click()
+  await addTx(page, { type: 'Przelew', amount: '1500', account: 'Główne (PLN)', to: 'Maklerskie (PLN)' })
+  await addTx(page, { type: 'Przelew', amount: '700', account: 'Główne (PLN)', to: 'Maklerskie (PLN)' })
+  await addTx(page, { type: 'Przelew', amount: '200', account: 'Maklerskie (PLN)', to: 'Główne (PLN)' })
+
+  await goto(page, '/konta')
+  await page.getByTestId('account-row').filter({ hasText: 'Maklerskie' }).click()
+  const flows = page.getByTestId('account-flows')
+  const year = await page.evaluate(() => String(new Date().getFullYear()))
+  await expect(flows.getByTestId('period-label')).toHaveText(year)
+  expect(norm(await flows.getByTestId('flows-net').textContent())).toBe('+2000,00zł')
+  expect(norm(await flows.getByTestId('flows-opening').textContent())).toBe('6000,00zł')
+  expect(norm(await flows.getByTestId('flows-closing').textContent())).toBe('8000,00zł')
+  expect(norm(await flows.getByTestId('flows-in').textContent())).toBe('2200,00zł')
+  expect(norm(await flows.getByTestId('flows-out').textContent())).toBe('200,00zł')
+  await expect(flows.getByTestId('flows-part')).toHaveCount(1)
+  // Poprzedni rok: brak przelewów
+  await flows.getByRole('button', { name: 'Poprzedni okres' }).click()
+  expect(norm(await flows.getByTestId('flows-net').textContent())).toBe('0,00zł')
+
+  // Zestawienie wszystkich kont
+  await goto(page, '/konta')
+  await page.getByTestId('open-flows').click()
+  await expect(page.getByRole('heading', { name: 'Przepływy kont' })).toBeVisible()
+  const row = page.getByTestId('flows-row').filter({ hasText: 'Maklerskie' })
+  expect(norm(await row.textContent())).toContain('+2000,00zł')
+  expect(norm(await page.getByTestId('flows-row').filter({ hasText: 'Główne' }).textContent())).toMatch(/[-−]2000,00zł/)
+})
+
+test('więcej ikon i kolorów: wyszukiwarka, emoji, własny kolor', async ({ page }) => {
+  await fresh(page)
+  await goto(page, '/kategorie')
+  await page.getByTestId('add-category').click()
+  const dlg = page.getByRole('dialog')
+  await dlg.getByTestId('category-name').fill('Kawiarnie')
+  await dlg.getByTestId('icon-search').fill('kawa')
+  await expect(dlg.getByRole('radio', { name: 'coffee' })).toBeVisible()
+  await expect(dlg.getByRole('radio', { name: 'dog' })).toHaveCount(0)
+  await dlg.getByRole('radio', { name: 'coffee' }).click()
+  await expect(dlg.getByRole('radio', { name: 'coffee' })).toHaveAttribute('aria-checked', 'true')
+  await dlg.getByTestId('icon-search').fill('')
+  expect(await dlg.getByRole('radiogroup', { name: 'Ikona' }).getByRole('radio').count()).toBeGreaterThan(200)
+  // Własne emoji zamiast ikony
+  await dlg.getByTestId('icon-emoji').fill('☕')
+  await expect(dlg.getByRole('radio', { name: 'coffee' })).toHaveAttribute('aria-checked', 'false')
+  // Więcej kolorów + dowolny kolor z próbnika
+  expect(await dlg.getByRole('radiogroup', { name: 'Kolor' }).getByRole('radio').count()).toBeGreaterThanOrEqual(60)
+  await dlg.getByTestId('color-custom').evaluate((el: HTMLInputElement) => {
+    // Ustawienie wartości przez natywny setter – tak jak zrobiłby to próbnik koloru przeglądarki.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, '#123456')
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await dlg.getByTestId('category-save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const icon = page.locator('.cat-icon.emoji', { hasText: '☕' }).first()
+  await expect(icon).toBeVisible()
+  await expect(icon).toHaveCSS('background-color', 'rgb(18, 52, 86)')
+})
+
+test('personalizacja: kolor akcentu, układ pulpitu i domyślny okres', async ({ page }) => {
+  await fresh(page)
+  await goto(page, '/ustawienia')
+  await page.getByTestId('accent-green').click()
+  const accent = await page.evaluate(() => document.documentElement.style.getPropertyValue('--accent'))
+  expect(accent).toMatch(/^#/)
+  expect(accent).not.toBe('')
+  const settings = page.getByTestId('dashboard-settings')
+  // Ukrycie „Wydatki w czasie” i przesunięcie „Ostatnie operacje” na górę
+  await settings.getByRole('switch', { name: 'Pokaż: Wydatki w czasie' }).click({ force: true })
+  for (let i = 0; i < 5; i++) await settings.getByRole('button', { name: 'Przesuń wyżej: Ostatnie operacje' }).click()
+  await settings.getByTestId('dashboard-default-period').selectOption('month')
+
+  await goto(page, '/')
+  await expect(page.getByRole('heading', { name: 'Wydatki w czasie' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Wydatki według kategorii' })).toBeVisible()
+  // Okres miesięczny: etykieta „<miesiąc> <rok>”
+  const label = (await page.getByTestId('period-label').textContent()) ?? ''
+  expect(label).toMatch(/^\p{L}+ \d{4}$/u)
+  await expect(page.getByRole('tab', { name: 'Miesiąc' })).toHaveAttribute('aria-selected', 'true')
+  const order = await page.locator('.dash-grid h2').allTextContents()
+  expect(order[0]).toContain('Ostatnie operacje')
+
+  // Ustawienia przetrwają ponowne uruchomienie; przywrócenie domyślnych
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Wydatki w czasie' })).toHaveCount(0)
+  await goto(page, '/ustawienia')
+  await page.getByTestId('dashboard-reset').click()
+  await page.getByTestId('accent-blue').click()
+  await goto(page, '/')
+  await expect(page.getByRole('heading', { name: 'Wydatki w czasie' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--accent'))).toBe('')
 })
 
 test('brak konfiguracji Supabase jest jasno komunikowany', async ({ page }) => {
