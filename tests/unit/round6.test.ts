@@ -37,7 +37,7 @@ describe('podział operacji', () => {
     expect(get('food')).toBe(9000)
   })
   it('filtr po kategorii znajduje operację po części', () => {
-    expect(filterTransactions(txs, { categoryIds: ['chem'] }, { accounts: [acc], categories: cats, fx }).map((t) => t.id)).toEqual(['s1'])
+    expect(filterTransactions(txs, { categoryIds: ['chem'] }, { accounts: [acc], categories: cats }).map((t) => t.id)).toEqual(['s1'])
   })
   it('raport według kategorii sumuje części, suma bez duplikatów', () => {
     const r = computeReport({ ...DEFAULT_REPORT, groupBy: 'rootCategory', period: { preset: 'custom', from: '2026-03-01', to: '2026-03-31' } }, data, '2026-03-31')
