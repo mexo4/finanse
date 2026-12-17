@@ -1,9 +1,9 @@
 import type { DashboardSection } from '../state/prefs'
 
 /** Sekcje zajmujące całą szerokość; pozostałe układane są w pary kolumn (7 + 5). */
-const FULL: DashboardSection[] = ['summary', 'due', 'quick']
+const FULL: DashboardSection[] = ['summary', 'due', 'quickEntry', 'quick']
 /** Małe karty, które mogą stać jedna pod drugą w prawej kolumnie. */
-const SMALL: DashboardSection[] = ['upcoming', 'budgets']
+const SMALL: DashboardSection[] = ['upcoming', 'budgets', 'goals', 'debts']
 
 interface Block {
   full: boolean

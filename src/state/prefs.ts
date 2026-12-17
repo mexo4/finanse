@@ -154,7 +154,7 @@ export function usePeriod(key: string, defaultKind: Exclude<PeriodKind, 'custom'
 /** Hook do prostych preferencji urządzenia w localStorage (współdzielony stan między komponentami). */
 const localSubs = new Map<string, Set<() => void>>()
 
-function useLocalPref<T extends string>(key: string, fallback: T): [T, (v: T) => void] {
+export function useLocalPref<T extends string>(key: string, fallback: T): [T, (v: T) => void] {
   const subscribe = useCallback(
     (cb: () => void) => {
       const set = localSubs.get(key) ?? new Set()
@@ -287,12 +287,15 @@ export function useAccent(): [AccentValue, (v: AccentValue) => void] {
 export const DASHBOARD_SECTIONS = {
   summary: 'Saldo i podsumowanie okresu',
   due: 'Płatności do potwierdzenia',
+  quickEntry: 'Szybki wpis tekstem („bus 8”)',
   quick: 'Szybkie dodawanie (szablony)',
   timeChart: 'Wydatki w czasie',
   categories: 'Wydatki według kategorii',
   recent: 'Ostatnie operacje',
   upcoming: 'Nadchodzące płatności',
-  budgets: 'Budżety w tym miesiącu',
+  budgets: 'Budżety (miesięczne i tygodniowe)',
+  goals: 'Cele oszczędnościowe',
+  debts: 'Długi i pożyczki',
 } as const
 export type DashboardSection = keyof typeof DASHBOARD_SECTIONS
 export const DEFAULT_DASHBOARD_ORDER = Object.keys(DASHBOARD_SECTIONS) as DashboardSection[]

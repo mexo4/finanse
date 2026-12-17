@@ -182,7 +182,7 @@ test('układ bez poziomego przewijania na wszystkich ekranach', async ({ page })
   await expect(page.getByRole('button', { name: 'Usuń demo' })).toBeVisible()
   for (const p of [
     '/', '/transakcje', '/konta', '/raporty', '/kategorie', '/cykliczne', '/budzety', '/szablony', '/reguly', '/import',
-    '/zaawansowane', '/przeplywy', '/ustawienia', '/synchronizacja',
+    '/zaawansowane', '/przeplywy', '/ustawienia', '/synchronizacja', '/cele', '/dlugi', '/kalendarz', '/raport',
   ]) {
     await goto(page, p)
     await page.waitForLoadState('networkidle')
@@ -481,6 +481,147 @@ test('personalizacja: kolor akcentu, układ pulpitu i domyślny okres', async ({
   await goto(page, '/')
   await expect(page.getByRole('heading', { name: 'Wydatki w czasie' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--accent'))).toBe('')
+})
+
+test('szybki wpis tekstem na pulpicie i w wyszukiwarce Ctrl+K', async ({ page }) => {
+  await fresh(page)
+  const input = page.getByTestId('quick-entry-input')
+  await input.fill('biedronka 45,20 jedzenie')
+  const preview = page.getByTestId('qe-preview')
+  await expect(preview).toContainText('Wydatek')
+  await expect(preview).toContainText('Jedzenie')
+  expect(norm(await preview.textContent())).toContain('45,20zł')
+  await input.press('Enter')
+  await expect(input).toHaveValue('')
+  await goto(page, '/transakcje')
+  await expect(page.getByTestId('tx-row').filter({ hasText: /biedronka/i })).toHaveCount(1)
+
+  // Ctrl+K: wyszukiwanie operacji i szybki wpis
+  await page.keyboard.press('Control+k')
+  const pal = page.getByTestId('palette')
+  await expect(pal).toBeVisible()
+  await page.getByTestId('palette-input').fill('biedr')
+  await expect(pal.getByTestId('palette-item').filter({ hasText: /biedronka/i })).toHaveCount(1)
+  await page.getByTestId('palette-input').fill('bus 8')
+  await expect(pal.getByTestId('qe-preview')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(pal).toHaveCount(0)
+  await goto(page, '/transakcje')
+  await expect(page.getByTestId('tx-row').filter({ hasText: /bus/i })).toHaveCount(1)
+  // Ekrany i kategorie w wynikach
+  await page.keyboard.press('Control+k')
+  await page.getByTestId('palette-input').fill('kalendarz')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: 'Kalendarz' })).toBeVisible()
+})
+
+test('cel oszczędnościowy: postęp, sugerowana kwota miesięczna i historia wpłat', async ({ page }) => {
+  await fresh(page)
+  await goto(page, '/cele')
+  await page.getByTestId('add-goal').click()
+  await page.getByTestId('goal-name').fill('Wakacje')
+  await page.getByTestId('goal-target').fill('3000')
+  await page.getByTestId('goal-deadline').fill('2027-06-30')
+  await page.getByTestId('goal-save').click()
+  const card = page.getByTestId('goal-card').filter({ hasText: 'Wakacje' })
+  await expect(card).toBeVisible()
+  await expect(card.getByTestId('goal-per-month')).toContainText('/ mies.')
+  await card.getByTestId('goal-deposit').click()
+  await page.getByTestId('goal-entry-amount').fill('500')
+  await page.getByTestId('goal-entry-save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(norm(await card.textContent())).toContain('500,00złz3000,00zł')
+  await expect(card.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '17')
+  // Pulpit pokazuje cel
+  await goto(page, '/')
+  await expect(page.getByTestId('dash-goal').filter({ hasText: 'Wakacje' })).toBeVisible()
+})
+
+test('dług: spłaty częściowe, pozostała kwota i rozliczenie', async ({ page }) => {
+  await fresh(page)
+  await goto(page, '/dlugi')
+  await page.getByTestId('add-debt').click()
+  await page.getByTestId('debt-person').fill('Ania')
+  await page.getByTestId('debt-amount').fill('200')
+  await page.getByTestId('debt-save').click()
+  const card = page.getByTestId('debt-card').filter({ hasText: 'Ania' })
+  await expect(card).toBeVisible()
+  expect(norm(await page.getByTestId('debt-owed-to-me').textContent())).toBe('200,00zł')
+  await card.getByTestId('debt-pay').click()
+  await page.getByTestId('debt-pay-amount').fill('50')
+  await page.getByTestId('debt-pay-save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(norm(await card.textContent())).toContain('Pozostało150,00zł')
+  expect(norm(await page.getByTestId('debt-owed-to-me').textContent())).toBe('150,00zł')
+  await card.getByRole('button', { name: 'Rozlicz' }).click()
+  await expect(page.getByTestId('debt-card')).toHaveCount(0) // filtr „Otwarte”
+  await page.getByRole('button', { name: 'Rozliczone' }).click()
+  await expect(page.getByTestId('debt-card').filter({ hasText: 'Ania' })).toBeVisible()
+})
+
+test('budżet tygodniowy z przenoszeniem niewydanej kwoty', async ({ page }) => {
+  await fresh(page)
+  await addTx(page, { amount: '30', category: 'Transport', title: 'Paliwo' })
+  await goto(page, '/budzety')
+  await page.getByRole('tab', { name: 'Tygodniowe' }).click()
+  await expect(page.getByTestId('budget-period-label')).toHaveText('Ten tydzień')
+  await page.getByTestId('add-budget').click()
+  await page.getByTestId('budget-category').selectOption({ label: 'Transport' })
+  await page.getByTestId('budget-amount').fill('100')
+  await page.getByTestId('budget-rollover').selectOption('surplus')
+  await page.getByTestId('budget-save').click()
+  const card = page.getByTestId('budget-card')
+  await expect(card).toHaveCount(1)
+  expect(norm(await card.textContent())).toContain('30,00złz100,00zł')
+  await expect(card).toContainText('Co tydzień')
+  // Widok miesięczny nie pokazuje limitu tygodniowego
+  await page.getByRole('tab', { name: 'Miesięczne' }).click()
+  await expect(page.getByTestId('budget-card')).toHaveCount(0)
+})
+
+test('kalendarz: wydatki dnia i dodawanie operacji z wybraną datą', async ({ page }) => {
+  await fresh(page)
+  await addTx(page, { amount: '12,50', category: 'Transport', title: 'Tramwaj' })
+  await goto(page, '/kalendarz')
+  const today = await page.evaluate(() => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw' }).format(new Date()))
+  const cell = page.locator(`.cal-day[data-date="${today}"]`)
+  await expect(cell.locator('.cal-exp')).toHaveText('−13') // zaokrąglone pełne złote w komórce
+  await cell.click()
+  await expect(page.getByTestId('calendar-day').getByTestId('tx-row').filter({ hasText: 'Tramwaj' })).toHaveCount(1)
+  await page.locator('.cal-day:not(.out)').first().click()
+  await page.getByTestId('calendar-add').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page.getByRole('dialog').locator('input[type="date"]')).toHaveValue(/-01$/)
+})
+
+test('raport miesięczny i roczny z porównaniem do poprzedniego roku', async ({ page }) => {
+  await fresh(page)
+  await addTx(page, { amount: '100', category: 'Transport', title: 'Pociąg' })
+  await goto(page, '/raport')
+  await expect(page.getByTestId('report')).toContainText('Raport finansowy')
+  await page.getByRole('tab', { name: 'Roczny' }).click()
+  const year = await page.evaluate(() => new Date().getFullYear())
+  await expect(page.getByTestId('report-label')).toHaveText(String(year))
+  await expect(page.getByTestId('report')).toContainText('Miesiąc po miesiącu')
+  await expect(page.getByTestId('report')).toContainText('Transport')
+  await expect(page.getByTestId('report').locator('section').filter({ hasText: 'Miesiąc po miesiącu' }).locator('tbody tr')).toHaveCount(12)
+  await expect(page.getByTestId('report-print')).toBeVisible()
+})
+
+test('skróty: głęboki link dodawania i przytrzymanie „+”', async ({ page }) => {
+  await fresh(page)
+  await goto(page, '/dodaj?typ=przychod')
+  const dlg = page.getByRole('dialog')
+  await expect(dlg).toBeVisible()
+  await expect(dlg.getByRole('tab', { name: 'Przychód' })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Escape')
+  const isMobile = (page.viewportSize()?.width ?? 1000) < 1024
+  if (isMobile) {
+    await page.getByTestId('add-tx').click({ button: 'right' })
+    await expect(page.getByTestId('fab-menu')).toBeVisible()
+    await page.getByTestId('fab-menu-item').filter({ hasText: 'Przelew' }).click()
+    await expect(page.getByRole('dialog').getByRole('tab', { name: 'Przelew' })).toHaveAttribute('aria-selected', 'true')
+  }
 })
 
 test('brak konfiguracji Supabase jest jasno komunikowany', async ({ page }) => {

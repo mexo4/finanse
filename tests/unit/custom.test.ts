@@ -122,9 +122,10 @@ describe('układ pulpitu', () => {
     expect(layoutBlocks(DEFAULT_DASHBOARD_ORDER)).toEqual([
       { full: true, ids: ['summary'], right: [] },
       { full: true, ids: ['due'], right: [] },
+      { full: true, ids: ['quickEntry'], right: [] },
       { full: true, ids: ['quick'], right: [] },
       { full: false, ids: ['timeChart'], right: ['categories'] },
-      { full: false, ids: ['recent'], right: ['upcoming', 'budgets'] },
+      { full: false, ids: ['recent'], right: ['upcoming', 'budgets', 'goals', 'debts'] },
     ])
     // Ukryta jedna z pary: druga zajmuje cały wiersz
     expect(layoutBlocks(['summary', 'timeChart'])).toEqual([

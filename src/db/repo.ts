@@ -48,6 +48,8 @@ const PREFIX: Record<EntityName, string> = {
   settings: 'set',
   templates: 'tpl',
   rules: 'rule',
+  goals: 'goal',
+  debts: 'debt',
 }
 
 /** Zapis (utworzenie lub aktualizacja) z walidacją. */
@@ -115,6 +117,12 @@ export async function deleteAccount(id: string): Promise<void> {
       accountId: t.accountId === id ? null : t.accountId,
       toAccountId: t.toAccountId === id ? null : t.toAccountId,
     })
+  }
+  // Cele powiązane z kontem przechodzą na postęp liczony ręcznie (zachowując bieżącą kwotę jako start).
+  const goals = await db.goals.filter((g) => g.deleted !== 1 && g.accountId === id).toArray()
+  for (const g of goals) {
+    const { dirty: _d, createdAt: _c, updatedAt: _u, deleted: _x, ...rest } = g
+    await saveRecord('goals', { ...rest, mode: 'manual', accountId: null })
   }
   await deleteRecord('accounts', id)
 }

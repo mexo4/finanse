@@ -7,7 +7,7 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db'
 import { defaultSettings } from '../db/seed'
-import type { Account, Budget, Category, Recurring, Rule, Settings, Template, Transaction } from '../db/types'
+import type { Account, Budget, Category, Debt, Goal, Recurring, Rule, Settings, Template, Transaction } from '../db/types'
 import { SETTINGS_ID } from '../db/types'
 import { balancesMap, type FxSettings } from '../lib/finance'
 
@@ -21,6 +21,8 @@ export interface AppData {
   budgets: Budget[]
   templates: Template[]
   rules: Rule[]
+  goals: Goal[]
+  debts: Debt[]
   settings: Settings
   fx: FxSettings
   balances: Map<string, number>
@@ -36,7 +38,7 @@ const Ctx = createContext<AppData | null>(null)
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const raw = useLiveQuery(async () => {
-    const [accounts, categories, transactions, recurring, budgets, settings, templates, rules] = await Promise.all([
+    const [accounts, categories, transactions, recurring, budgets, settings, templates, rules, goals, debts] = await Promise.all([
       db.accounts.toArray(),
       db.categories.toArray(),
       db.transactions.toArray(),
@@ -45,6 +47,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       db.settings.get(SETTINGS_ID),
       db.templates.toArray(),
       db.rules.toArray(),
+      db.goals.toArray(),
+      db.debts.toArray(),
     ])
     return {
       accounts: accounts.filter(alive).sort(bySort),
@@ -54,6 +58,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       budgets: budgets.filter(alive),
       templates: templates.filter(alive).sort(bySort),
       rules: rules.filter(alive).sort((a, b) => a.sortOrder - b.sortOrder),
+      goals: goals.filter(alive).sort(bySort),
+      debts: debts.filter(alive).sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') || a.person.localeCompare(b.person, 'pl')),
       settings: settings && settings.deleted !== 1 ? settings : defaultSettings(),
     }
   }, [])
@@ -67,6 +73,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       budgets: [],
       templates: [],
       rules: [],
+      goals: [],
+      debts: [],
       settings: defaultSettings(),
     }
     return {

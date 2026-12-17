@@ -7,9 +7,10 @@ import type { DateFormat, ISODate } from '../lib/dates'
 
 export type EntityName =
   | 'accounts' | 'categories' | 'transactions' | 'recurring' | 'budgets' | 'settings' | 'templates' | 'rules'
+  | 'goals' | 'debts'
 
 export const ENTITY_NAMES: EntityName[] = [
-  'accounts', 'categories', 'transactions', 'recurring', 'budgets', 'settings', 'templates', 'rules',
+  'accounts', 'categories', 'transactions', 'recurring', 'budgets', 'settings', 'templates', 'rules', 'goals', 'debts',
 ]
 
 export interface BaseRecord {
@@ -107,6 +108,65 @@ export interface Budget extends BaseRecord {
   month: string | null
   /** Próg ostrzeżenia w procentach */
   warnAt: number
+  /** Okres limitu (brak = miesięczny – zapis ze starszej wersji) */
+  period?: BudgetPeriod
+  /** Przenoszenie na kolejny okres: brak, tylko niewydana kwota, także przekroczenia */
+  rollover?: BudgetRollover
+  /** Od kiedy liczyć przeniesienia (brak = od okresu utworzenia limitu) */
+  rolloverStart?: ISODate | null
+}
+
+export type BudgetPeriod = 'month' | 'week'
+export type BudgetRollover = 'none' | 'surplus' | 'all'
+
+/** Wpłata (+) lub wypłata (−) na cel oszczędnościowy. */
+export interface GoalEntry {
+  id: string
+  date: ISODate
+  amount: number
+  note: string
+}
+
+/** Cel oszczędnościowy, np. „Wakacje 3000 zł do czerwca”. */
+export interface Goal extends BaseRecord {
+  name: string
+  /** Kwota docelowa (w walucie bazowej albo w walucie powiązanego konta) */
+  target: number
+  deadline: ISODate | null
+  /** manual – postęp z wpłat zapisywanych ręcznie; account – postęp = saldo wybranego konta */
+  mode: 'manual' | 'account'
+  accountId: string | null
+  /** Kwota już odłożona na start */
+  startAmount: number
+  entries: GoalEntry[]
+  icon: string
+  color: string
+  note: string
+  archived: boolean
+  sortOrder: number
+}
+
+export interface DebtPayment {
+  id: string
+  date: ISODate
+  amount: number
+  note: string
+}
+
+/** Dług lub pożyczka: kto, ile, do kiedy, spłaty częściowe. */
+export interface Debt extends BaseRecord {
+  /** lent – ktoś jest mi winien; borrowed – ja jestem winien */
+  direction: 'lent' | 'borrowed'
+  person: string
+  title: string
+  amount: number
+  currency: string
+  date: ISODate
+  dueDate: ISODate | null
+  payments: DebtPayment[]
+  /** Zamknięte ręcznie (np. umorzone) niezależnie od spłat */
+  settled: boolean
+  note: string
 }
 
 export interface Settings extends BaseRecord {
@@ -161,6 +221,8 @@ export interface EntityMap {
   settings: Settings
   templates: Template
   rules: Rule
+  goals: Goal
+  debts: Debt
 }
 
 export type AnyRecord = EntityMap[EntityName]

@@ -13,12 +13,14 @@ import {
   useDashboardDefaultPeriod, useDashboardLayout, useDashboardScope, useHideBalance, usePeriod, useToday, type DashboardSection,
 } from '../state/prefs'
 import { byCategory, periodSummary, sortTransactions, timeSeries, totalBalance } from '../lib/finance'
-import { budgetStatuses } from '../lib/budgets'
-import { monthKey } from '../lib/dates'
+import { budgetStatusesFor } from '../lib/budgets'
 import { formatPercent } from '../lib/money'
 import { txLink } from '../lib/links'
 import { InstallHint } from '../components/InstallHint'
 import { QuickAddCard } from '../components/QuickAdd'
+import { QuickEntryBar } from '../components/QuickEntry'
+import { GoalAdvice, GoalProgress, useGoalStatuses } from './Goals'
+import { debtTotals } from '../lib/debts'
 import type { Account } from '../db/types'
 import { getSupabaseConfig } from '../sync/client'
 import { layoutBlocks } from '../lib/dashboardLayout'
@@ -53,11 +55,15 @@ export default function Dashboard() {
       ).slice(0, 8),
     [transactions, scopeAcc],
   )
-  const month = monthKey(today)
   const budgetList = useMemo(
-    () => budgetStatuses(budgets, month, transactions, categories, accounts, fx).slice(0, 4),
-    [budgets, month, transactions, categories, accounts, fx],
+    () => [
+      ...budgetStatusesFor(budgets, 'month', today, transactions, categories, accounts, fx).slice(0, 4),
+      ...budgetStatusesFor(budgets, 'week', today, transactions, categories, accounts, fx).slice(0, 3),
+    ],
+    [budgets, today, transactions, categories, accounts, fx],
   )
+  const goalList = useGoalStatuses().slice(0, 3)
+  const debtSum = useMemo(() => debtTotals(data.debts, today), [data.debts, today])
   const hasDemo = accounts.some((a) => a.id.startsWith('demo_'))
 
   if (!data.loaded) return null
@@ -193,7 +199,7 @@ export default function Dashboard() {
     budgets: (
           <div className="card">
             <div className="card-head">
-              <h2>Budżety w tym miesiącu</h2>
+              <h2>Budżety</h2>
               <Link className="link" to="/budzety">Zarządzaj</Link>
             </div>
             {budgetList.length === 0 ? (
@@ -203,7 +209,7 @@ export default function Dashboard() {
                 {budgetList.map((b) => (
                   <div key={b.budget.id} className="stack-sm">
                     <div className="row between small">
-                      <span className="ellipsis">{b.category?.name ?? 'Kategoria'}</span>
+                      <span className="ellipsis">{b.category?.name ?? 'Kategoria'}{b.period === 'week' && <span className="tiny faint"> · tydzień</span>}</span>
                       <span className="muted amount">
                         <Money value={b.spent} currency={fx.baseCurrency} /> / <Money value={b.limit} currency={fx.baseCurrency} />
                       </span>
@@ -213,6 +219,48 @@ export default function Dashboard() {
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+    ),
+    quickEntry: <QuickEntryBar key="quickEntry" className="span-12" />,
+    goals: (
+          <div className="card">
+            <div className="card-head">
+              <h2>Cele oszczędnościowe</h2>
+              <Link className="link" to="/cele">Wszystkie</Link>
+            </div>
+            {goalList.length === 0 ? (
+              <p className="muted small" style={{ margin: 0 }}>Brak celów. <Link to="/cele">Dodaj cel</Link>, np. „Wakacje 3000 zł do czerwca”.</p>
+            ) : (
+              <div className="stack">
+                {goalList.map((g) => (
+                  <div key={g.goal.id} className="stack-sm" data-testid="dash-goal">
+                    <div className="row small" style={{ gap: 8 }}>
+                      <CatIcon icon={g.goal.icon} color={g.goal.color} size={24} />
+                      <b className="ellipsis grow">{g.goal.name}</b>
+                    </div>
+                    <GoalProgress s={g} />
+                    <GoalAdvice s={g} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+    ),
+    debts: (
+          <div className="card">
+            <div className="card-head">
+              <h2>Długi i pożyczki</h2>
+              <Link className="link" to="/dlugi">Szczegóły</Link>
+            </div>
+            {debtSum.owedToMe.size === 0 && debtSum.iOwe.size === 0 ? (
+              <p className="muted small" style={{ margin: 0 }}>Brak otwartych pożyczek. <Link to="/dlugi">Dodaj</Link></p>
+            ) : (
+              <div className="stack-sm small">
+                <div className="row between"><span>Inni są mi winni</span><span>{[...debtSum.owedToMe].map(([c, v]) => <Money key={c} value={v} currency={c} color="pos" />)}{debtSum.owedToMe.size === 0 && '—'}</span></div>
+                <div className="row between"><span>Ja jestem winien</span><span>{[...debtSum.iOwe].map(([c, v]) => <Money key={c} value={v} currency={c} color="neg" />)}{debtSum.iOwe.size === 0 && '—'}</span></div>
+                {debtSum.overdue > 0 && <span className="badge neg"><AlertTriangle size={13} /> Po terminie: {debtSum.overdue}</span>}
               </div>
             )}
           </div>

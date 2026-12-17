@@ -110,6 +110,50 @@ export const budgetSchema = z.object({
     .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
     .nullable(),
   warnAt: z.number().int().min(1).max(100),
+  period: z.enum(['month', 'week']).optional(),
+  rollover: z.enum(['none', 'surplus', 'all']).optional(),
+  rolloverStart: isoDate.nullable().optional(),
+})
+
+const entrySchema = z.object({
+  id,
+  date: isoDate,
+  amount: minor.refine((v) => v !== 0, 'Kwota nie może być zerem'),
+  note: text(200),
+})
+
+export const goalSchema = z.object({
+  ...base,
+  name: z.string().trim().min(1, 'Podaj nazwę celu').max(60),
+  target: positiveMinor,
+  deadline: isoDate.nullable(),
+  mode: z.enum(['manual', 'account']),
+  accountId: id.nullable(),
+  startAmount: minor,
+  entries: z.array(entrySchema).max(2000),
+  icon: text(40),
+  color,
+  note: text(1000),
+  archived: z.boolean(),
+  sortOrder: z.number().int(),
+}).superRefine((g, ctx) => {
+  if (g.mode === 'account' && !g.accountId) ctx.addIssue({ code: 'custom', message: 'Wybierz konto celu', path: ['accountId'] })
+})
+
+export const debtSchema = z.object({
+  ...base,
+  direction: z.enum(['lent', 'borrowed']),
+  person: z.string().trim().min(1, 'Podaj osobę lub instytucję').max(80),
+  title: text(120),
+  amount: positiveMinor,
+  currency,
+  date: isoDate,
+  dueDate: isoDate.nullable(),
+  payments: z.array(entrySchema.extend({ amount: positiveMinor })).max(2000),
+  settled: z.boolean(),
+  note: text(1000),
+}).superRefine((d, ctx) => {
+  if (d.dueDate && d.dueDate < d.date) ctx.addIssue({ code: 'custom', message: 'Termin zwrotu nie może być przed datą udzielenia', path: ['dueDate'] })
 })
 
 export const settingsSchema = z.object({
@@ -158,6 +202,8 @@ export const SCHEMAS: Record<EntityName, z.ZodType> = {
   settings: settingsSchema,
   templates: templateSchema,
   rules: ruleSchema,
+  goals: goalSchema,
+  debts: debtSchema,
 }
 
 /** Usuwa pola lokalne i waliduje rekord encji. */

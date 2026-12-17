@@ -85,6 +85,14 @@ export default defineConfig({
           { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
           { src: 'maskable-icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
+        // Skróty po przytrzymaniu ikony – obsługiwane na Androidzie i w Windows/Chrome OS.
+        // iOS (ekran początkowy) nie obsługuje skrótów aplikacji PWA.
+        shortcuts: [
+          { name: 'Dodaj wydatek', short_name: 'Wydatek', url: `${base}#/dodaj?typ=wydatek`, icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
+          { name: 'Dodaj przychód', short_name: 'Przychód', url: `${base}#/dodaj?typ=przychod`, icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
+          { name: 'Szybki wpis tekstem', short_name: 'Szybki wpis', url: `${base}#/dodaj?szybki=1`, icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
+          { name: 'Kalendarz', short_name: 'Kalendarz', url: `${base}#/kalendarz`, icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
+        ],
       },
       workbox: {
         // Cache wyłącznie statycznych zasobów aplikacji. Odpowiedzi API (Supabase)

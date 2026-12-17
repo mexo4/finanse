@@ -158,6 +158,58 @@ describe('szablony i reguły w bazie', () => {
   })
 })
 
+const goalDraft = {
+  name: 'Wakacje', target: 300000, deadline: '2027-06-30', mode: 'manual' as const, accountId: null, startAmount: 0, entries: [],
+  icon: 'plane', color: '#10b981', note: '', archived: false, sortOrder: 0,
+}
+const debtDraft = {
+  direction: 'lent' as const, person: 'Ania', title: 'Na bilety', amount: 20000, currency: 'PLN', date: '2026-12-01', dueDate: '2026-12-31',
+  payments: [], settled: false, note: '',
+}
+
+describe('cele i długi w bazie', () => {
+  beforeEach(reset)
+
+  it('aktualizacja bazy z wersji 2 zachowuje dane i dodaje tabele celów i długów', async () => {
+    const name = 'finanse-upgrade-v3'
+    const old = new Dexie(name)
+    old.version(1).stores({
+      accounts: 'id, dirty', categories: 'id, kind, parentId, dirty',
+      transactions: 'id, date, accountId, toAccountId, categoryId, type, recurringId, dirty',
+      recurring: 'id, dirty', budgets: 'id, month, categoryId, dirty', settings: 'id, dirty', meta: 'key', backups: '++id, createdAt',
+    })
+    old.version(2).stores({ templates: 'id, dirty', rules: 'id, dirty' })
+    await old.table('templates').put({ id: 'stary', name: 'X', deleted: 0 })
+    old.close()
+    const fresh = new FinanceDB(name)
+    expect((await fresh.templates.get('stary'))?.name).toBe('X')
+    await fresh.goals.put({ ...goalDraft, id: 'g1', createdAt: 1, updatedAt: 1, deleted: 0 })
+    expect(await fresh.goals.count()).toBe(1)
+    expect(await fresh.debts.count()).toBe(0)
+    fresh.close()
+    await Dexie.delete(name)
+  })
+
+  it('zapis, walidacja i eksport celów oraz długów', async () => {
+    await saveRecord('goals', goalDraft)
+    await saveRecord('debts', debtDraft)
+    await expect(saveRecord('debts', { ...debtDraft, person: '  ' })).rejects.toBeInstanceOf(ValidationError)
+    await expect(saveRecord('goals', { ...goalDraft, mode: 'account' })).rejects.toBeInstanceOf(ValidationError)
+    const file = await exportAll()
+    expect(file.data.goals).toHaveLength(1)
+    expect(file.data.debts).toHaveLength(1)
+  })
+
+  it('usunięcie konta przełącza powiązany cel na wpłaty ręczne', async () => {
+    const acc = await makeAccount('Oszczędności')
+    const g = await saveRecord('goals', { ...goalDraft, mode: 'account', accountId: acc.id })
+    await deleteAccount(acc.id)
+    const after = await db.goals.get(g.id)
+    expect(after?.mode).toBe('manual')
+    expect(after?.accountId).toBeNull()
+  })
+})
+
 describe('eksport i import kopii zapasowej', () => {
   beforeEach(reset)
 
@@ -297,7 +349,7 @@ describe('synchronizacja (symulowany serwer)', () => {
     expect((await db.transactions.get('tx_phone'))?.title).toBe('Z telefonu')
     expect((await db.templates.get(tpl.id))?.dirty).toBe(1)
     expect(getSyncState().status).toBe('error')
-    expect(getSyncState().error).toContain('migrations_002')
+    expect(getSyncState().error).toContain('migrations_003')
     // Po aktualizacji bazy szablon zostaje wysłany automatycznie
     rejectEntities.clear()
     await syncNow()
@@ -382,6 +434,20 @@ describe('synchronizacja (symulowany serwer)', () => {
     await syncNow()
     expect((await db.templates.get(t.id))?.name).toBe('Bus')
     expect((await db.rules.get(r.id))?.pattern).toBe('bus')
+  })
+
+  it('cele i długi synchronizują się między urządzeniami', async () => {
+    const { syncNow } = await import('../../src/sync/sync')
+    const g = await saveRecord('goals', { ...goalDraft, entries: [{ id: 'e1', date: '2026-12-01', amount: 5000, note: '' }] })
+    const d = await saveRecord('debts', debtDraft)
+    await syncNow()
+    expect(server.get(`goals|${g.id}`)).toBeTruthy()
+    expect(server.get(`debts|${d.id}`)).toBeTruthy()
+    await clearLocalDevice()
+    await ensureSeed()
+    await syncNow()
+    expect((await db.goals.get(g.id))?.entries).toHaveLength(1)
+    expect((await db.debts.get(d.id))?.person).toBe('Ania')
   })
 
   it('usunięcie synchronizuje się jako tombstone', async () => {

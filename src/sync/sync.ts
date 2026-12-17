@@ -146,6 +146,8 @@ const ENTITY_LABELS_PL: Record<EntityName, string> = {
   settings: 'ustawienia',
   templates: 'szablony',
   rules: 'reguły',
+  goals: 'cele',
+  debts: 'długi',
 }
 
 async function pullAll(client: SupabaseClient): Promise<{ pulled: number; conflicts: number; skipped: number }> {
@@ -272,7 +274,7 @@ async function runOnce(): Promise<void> {
           (p3.failures[0] ?? p1.failures[0] ?? ''),
       )
       if ([...p1.failures, ...p3.failures].some((f) => /check constraint|violates/i.test(f)))
-        problems.push('Baza Supabase wymaga aktualizacji – uruchom skrypt supabase/migrations_002_templates_rules.sql.')
+        problems.push('Baza Supabase wymaga aktualizacji – uruchom w SQL Editorze najnowszy skrypt aktualizacji z katalogu supabase (migrations_003_goals_debts.sql).')
     }
     if (p2.skipped > 0)
       problems.push(`Pominięto ${p2.skipped} nieczytelnych rekordów z serwera – zaktualizuj aplikację na tym urządzeniu.`)

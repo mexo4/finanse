@@ -18,6 +18,11 @@ import RulesPage from './pages/Rules'
 import BankImport from './pages/BankImport'
 import Advanced from './pages/Advanced'
 import FlowsPage from './pages/Flows'
+import GoalsPage from './pages/Goals'
+import DebtsPage from './pages/Debts'
+import CalendarPage from './pages/Calendar'
+import ReportPage from './pages/Report'
+import AddLink from './pages/AddLink'
 
 /**
  * HashRouter: adresy w postaci /#/konta działają na GitHub Pages także po odświeżeniu strony
@@ -46,6 +51,11 @@ export default function App() {
                   <Route path="import" element={<BankImport />} />
                   <Route path="zaawansowane" element={<Advanced />} />
                   <Route path="przeplywy" element={<FlowsPage />} />
+                  <Route path="cele" element={<GoalsPage />} />
+                  <Route path="dlugi" element={<DebtsPage />} />
+                  <Route path="kalendarz" element={<CalendarPage />} />
+                  <Route path="raport" element={<ReportPage />} />
+                  <Route path="dodaj" element={<AddLink />} />
                   <Route path="ustawienia" element={<SettingsPage />} />
                   <Route path="synchronizacja" element={<SyncPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />

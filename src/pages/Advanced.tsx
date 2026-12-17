@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeftRight, ChevronRight, Copy, FileUp, Repeat, Shuffle, TrendingUp, Wand2, Zap } from 'lucide-react'
+import { ArrowLeftRight, CalendarDays, ChevronRight, Copy, FileText, FileUp, HandCoins, PiggyBank, Repeat, Shuffle, TrendingUp, Wand2, Zap } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
 import { CumulativeArea } from '../components/Charts'
 import { categoryLabel } from '../components/CategoryPicker'
@@ -29,6 +29,10 @@ function loadIgnored(): Set<string> {
 export default function Advanced() {
   const { templates, rules } = useData()
   const tools = [
+    { to: '/cele', icon: PiggyBank, title: 'Cele oszczędnościowe', sub: 'Postęp, termin i sugerowana kwota miesięczna' },
+    { to: '/dlugi', icon: HandCoins, title: 'Długi i pożyczki', sub: 'Kto, ile, do kiedy – ze spłatami częściowymi' },
+    { to: '/kalendarz', icon: CalendarDays, title: 'Kalendarz', sub: 'Wydatki każdego dnia i nadchodzące płatności' },
+    { to: '/raport', icon: FileText, title: 'Raport miesięczny / roczny', sub: 'Do druku lub PDF, z porównaniem do poprzedniego roku' },
     { to: '/szablony', icon: Zap, title: 'Szablony operacji', sub: `${templates.length} szablonów – dodawanie jednym dotknięciem` },
     { to: '/reguly', icon: Wand2, title: 'Reguły kategoryzacji', sub: `${rules.length} reguł – kategoria dobierana z tytułu` },
     { to: '/przeplywy', icon: ArrowLeftRight, title: 'Przepływy kont', sub: 'Ile wpłaciłeś i wypłaciłeś z każdego konta w okresie' },

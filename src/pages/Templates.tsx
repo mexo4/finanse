@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, Pencil, Plus, Trash2, Zap } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, Link2, Pencil, Plus, Trash2, Zap } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
 import { CategoryPicker, categoryLabel } from '../components/CategoryPicker'
 import { TemplateIcon, useTemplateActions } from '../components/QuickAdd'
@@ -20,6 +20,16 @@ export default function TemplatesPage() {
   const today = todayISO()
   const usage = useMemo(() => templateUsage(templates, transactions, today), [templates, transactions, today])
   const suggestions = useMemo(() => suggestTemplates(transactions, templates, today), [transactions, templates, today])
+
+  async function copyLink(tpl: Template) {
+    const url = `${location.origin}${import.meta.env.BASE_URL}#/dodaj?szablon=${encodeURIComponent(tpl.id)}`
+    try {
+      await navigator.clipboard.writeText(url)
+      toast('Skopiowano link skrótu do schowka')
+    } catch {
+      window.prompt('Skopiuj link skrótu:', url)
+    }
+  }
 
   async function move(tpl: Template, dir: -1 | 1) {
     const list = [...templates]
@@ -97,6 +107,9 @@ export default function TemplatesPage() {
                   <button className="icon-btn desktop-only" type="button" onClick={() => openForm(tpl)} aria-label="Dodaj ze zmianą kwoty" title="Dodaj ze zmianą kwoty">
                     <ArrowRight size={16} />
                   </button>
+                  <button className="icon-btn" type="button" onClick={() => void copyLink(tpl)} aria-label={`Kopiuj link skrótu: ${tpl.name}`} title="Kopiuj link skrótu (zakładka, skrót na pulpicie)">
+                    <Link2 size={16} />
+                  </button>
                   <button className="icon-btn" type="button" onClick={() => void move(tpl, -1)} disabled={i === 0} aria-label="Przesuń wyżej">
                     <ArrowUp size={16} />
                   </button>
@@ -156,6 +169,16 @@ export default function TemplatesPage() {
           </div>
         </div>
       )}
+
+      <div className="card" style={{ marginTop: 14 }}>
+        <div className="card-head"><h2>Skróty</h2></div>
+        <ul className="small muted" style={{ margin: 0, paddingLeft: 18 }}>
+          <li><b>W aplikacji:</b> przytrzymaj przycisk „+” na dolnym pasku — pojawi się menu z wydatkiem, przychodem, przelewem, szybkim wpisem i szablonami.</li>
+          <li><b>Android, Windows, Chrome OS:</b> przytrzymaj (lub kliknij prawym) ikonę zainstalowanej aplikacji — są tam skróty „Dodaj wydatek”, „Dodaj przychód”, „Szybki wpis” i „Kalendarz”.</li>
+          <li><b>iPhone:</b> iOS nie pokazuje skrótów po przytrzymaniu ikony aplikacji dodanej do ekranu początkowego — to ograniczenie systemu. Użyj przytrzymania „+” w aplikacji.</li>
+          <li><b>Link szablonu</b> (ikona łańcucha) otwiera formularz z tym szablonem — możesz go dodać do zakładek.</li>
+        </ul>
+      </div>
 
       {form && <TemplateForm tpl={form.tpl} preset={form.preset} onClose={() => setForm(null)} />}
     </>
