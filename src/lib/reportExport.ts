@@ -38,7 +38,9 @@ export function transactionsSheet(name: string, txs: Transaction[], d: Pick<Repo
     const sign = t.type === 'expense' ? -1 : 1
     const base = txInBase(t, accById, d.fx)
     rows.push([
-      t.date, t.title, TYPE_LABELS[t.type], t.type === 'transfer' ? '' : categoryPath(t.categoryId, catById), acc?.name ?? '—',
+      t.date, t.title, TYPE_LABELS[t.type],
+      t.type === 'transfer' ? '' : t.splits && t.splits.length > 1 ? t.splits.map((p) => categoryPath(p.categoryId, catById)).join(' + ') : categoryPath(t.categoryId, catById),
+      acc?.name ?? '—',
       money(sign * t.amount, currencyDecimals(cur)), cur, base === null ? null : money(sign * base, baseDec), t.tags.join(', '), t.note,
     ])
   }
@@ -79,6 +81,24 @@ export function customReportSheets(def: ReportDef, res: ReportResult, d: ReportD
   rows.push(foot)
 
   const sheets: Sheet[] = [{ name: 'Raport', rows, header: 1, widths: [30, 22, 10, 22, 14, 10, 11, 11] }]
+  if (res.indicators.length) {
+    // Wskaźniki: procenty jako ułamek z formatem %, kwoty i liczby jako liczby
+    const iv = (v: number | null, f: string): SheetCell => (v === null || !Number.isFinite(v) ? null : f === 'percent' ? pct(v) : Math.round(v * 10000) / 10000)
+    const ih: SheetCell[] = ['Wskaźnik', 'Formuła', hasB ? 'Okres A' : 'Wartość']
+    if (hasB) ih.push('Okres B', 'Zmiana')
+    const irows: SheetCell[][] = [ih]
+    for (const ind of res.indicators) {
+      const row: SheetCell[] = [ind.name, ind.expr, ind.error ? `Błąd: ${ind.error}` : iv(ind.a, ind.format)]
+      if (hasB) row.push(iv(ind.b, ind.format), ind.a !== null && ind.b !== null ? iv(ind.a - ind.b, ind.format) : null)
+      irows.push(row)
+    }
+    const withSeries = res.indicators.filter((x) => x.series && !x.error)
+    if (withSeries.length) {
+      irows.push([], ['Okres', ...withSeries.map((x) => x.name)])
+      withSeries[0].series!.forEach((p, i) => irows.push([p.label, ...withSeries.map((x) => iv(x.series![i]?.a ?? null, x.format))]))
+    }
+    sheets.push({ name: 'Wskaźniki', rows: irows, header: 1, widths: [26, 34, 16, 16, 14] })
+  }
   if (opts.withTransactions) {
     const txs = reportTransactions(def, d, res.rangeA)
     sheets.push(transactionsSheet(hasB ? 'Operacje A' : 'Operacje', txs, d))

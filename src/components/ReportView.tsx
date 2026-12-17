@@ -13,6 +13,67 @@ import { formatDate, monthRange, rangeFor, type DateFormat } from '../lib/dates'
 import { formatMoney, formatPercent } from '../lib/money'
 import { txLink } from '../lib/links'
 import { axisProps, compactTick } from './Charts'
+import { formatIndicator } from '../lib/formula'
+import type { IndicatorResult } from '../lib/reportBuilder'
+
+/** Karty własnych wskaźników (formuł) z porównaniem okresów i przebiegiem w czasie. */
+export function IndicatorCards({ items, hasB, currency, compact, color }: { items: IndicatorResult[]; hasB: boolean; currency: string; compact?: boolean; color: string }) {
+  if (!items.length) return null
+  return (
+    <div className="ind-grid" data-testid="indicators">
+      {items.map((ind, i) => {
+        const fmt = (v: number | null) => formatIndicator(v, ind.format, currency)
+        const ch = ind.a !== null && ind.b !== null ? ind.a - ind.b : null
+        const series = !compact && ind.series && ind.series.length > 1 && ind.series.some((p) => p.a !== null) ? ind.series : null
+        return (
+          <div key={i} className="ind-card" data-testid="indicator">
+            <div className="tiny muted ellipsis" title={ind.expr}>{ind.name}</div>
+            {ind.error ? (
+              <div className="tiny neg" role="alert">{ind.error}</div>
+            ) : (
+              <>
+                <div className="kpi" data-testid="indicator-value">{fmt(ind.a)}</div>
+                {hasB && (
+                  <div className="tiny muted">
+                    Okres B: {fmt(ind.b)}
+                    {ch !== null && ch !== 0 && (
+                      <> · {ch > 0 ? '▲' : '▼'} {ind.format === 'percent' ? `${new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1 }).format(Math.abs(ch) * 100)} pp` : fmt(Math.abs(ch))}</>
+                    )}
+                  </div>
+                )}
+                <div className="tiny faint ellipsis">= {ind.expr}</div>
+                {series && (
+                  <div style={{ width: '100%', height: 70 }} role="img" aria-label={`Przebieg wskaźnika ${ind.name}`}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={series} margin={{ top: 6, right: 4, bottom: 0, left: 4 }}>
+                        <XAxis dataKey="label" hide />
+                        <YAxis hide domain={['auto', 'auto']} />
+                        <Tooltip
+                          content={({ active, payload }) => {
+                            if (!active || !payload?.length) return null
+                            const p = payload[0].payload as { label: string; a: number | null; b: number | null }
+                            return (
+                              <div className="chart-tooltip">
+                                <div className="t">{p.label}</div>
+                                <div>{fmt(p.a)}{hasB ? ` · B: ${fmt(p.b)}` : ''}</div>
+                              </div>
+                            )
+                          }}
+                        />
+                        {hasB && <Line type="monotone" dataKey="b" stroke={B_COLOR} strokeWidth={2} strokeDasharray="4 3" dot={false} connectNulls isAnimationActive={false} />}
+                        <Line type="monotone" dataKey="a" stroke={color} strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
 
 /** Stała kolejność barw kategorycznych dla grup bez własnego koloru (tagi, opisy, dni). */
 const PALETTE = Array.from({ length: 8 }, (_, i) => `var(--series-${i + 1})`)
@@ -207,6 +268,7 @@ export function ReportView({
           </div>
         )}
       </div>
+      <IndicatorCards items={res.indicators} hasB={hasB} currency={currency} compact={compact} color={def.color} />
       {hasB && def.chart !== 'pie' && def.chart !== 'table' && data.length > 0 && (
         <div className="legend">
           {def.chart === 'line' || def.chart === 'area' ? (

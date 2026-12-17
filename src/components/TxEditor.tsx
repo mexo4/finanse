@@ -107,7 +107,19 @@ function TxDetail({ id, onClose }: { id: string; onClose: () => void }) {
   ]
   if (t.type === 'transfer' && t.toAmount != null && to)
     rows.push(['Kwota docelowa', <Money key="ta" value={t.toAmount} currency={to.currency} />])
-  if (t.type !== 'transfer') rows.push(['Kategoria', categoryLabel(t.categoryId, categoriesById)])
+  if (t.type !== 'transfer' && t.splits && t.splits.length > 1) {
+    rows.push([
+      'Podział',
+      <ul key="sp" className="split-view" data-testid="tx-split-view">
+        {t.splits.map((p, i) => (
+          <li key={i}>
+            <span className="grow">{categoryLabel(p.categoryId, categoriesById)}{p.note ? <span className="faint"> · {p.note}</span> : null}</span>
+            <Money value={p.amount} currency={acc?.currency ?? settings.baseCurrency} />
+          </li>
+        ))}
+      </ul>,
+    ])
+  } else if (t.type !== 'transfer') rows.push(['Kategoria', categoryLabel(t.categoryId, categoriesById)])
   if (t.note) rows.push(['Opis', <span key="n" style={{ whiteSpace: 'pre-wrap' }}>{t.note}</span>])
   if (t.tags.length) rows.push(['Oznaczenia', t.tags.map((x) => `#${x}`).join(' ')])
   if (t.recurringId) rows.push(['Płatność cykliczna', rec ? `${rec.title} (${FREQUENCY_LABELS[rec.frequency].toLowerCase()})` : 'usunięta'])

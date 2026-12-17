@@ -1,6 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, Flag, HandCoins, Plus, Repeat } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Flag, HandCoins, Pencil, Plus, Repeat, StickyNote, Trash2 } from 'lucide-react'
+import { NoteEditor, NOTE_REPEAT_LABELS, ScenarioEditor, SCENARIO_REPEAT_LABELS } from '../components/Plans'
+import { applyScenarios, isNoteDone, noteOccurrences, notePlannedItems, summarizeScenarios, upcomingNotes } from '../lib/plans'
+import { deleteRecord, saveRecord } from '../db/repo'
+import type { DayNote, Scenario } from '../db/types'
 import { PageHeader } from '../components/Layout'
 import { CatIcon, Money, ToggleRow } from '../components/ui'
 import { ForecastChart } from '../components/Charts'
@@ -10,7 +14,7 @@ import { useTxEditor } from '../components/TxEditor'
 import { useData } from '../state/data'
 import { useLocalPref, useToday } from '../state/prefs'
 import {
-  addMonths, dayHeading, eachDay, endOfMonth, endOfWeek, monthKey, monthName, parseISO, startOfWeek,
+  addDays, addMonths, dayHeading, eachDay, endOfMonth, endOfWeek, monthKey, monthName, parseISO, startOfWeek,
 } from '../lib/dates'
 import { txInBase } from '../lib/finance'
 import { upcomingOccurrences } from '../lib/recurring'
@@ -38,12 +42,16 @@ interface DayInfo {
   planned: { r: Recurring; date: string }[]
   debts: { id: string; label: string; amount: number; currency: string; lent: boolean }[]
   goals: { id: string; name: string; icon: string; color: string }[]
+  notes: DayNote[]
 }
 
-const empty = (): DayInfo => ({ expense: 0, income: 0, txs: [], planned: [], debts: [], goals: [] })
+const empty = (): DayInfo => ({ expense: 0, income: 0, txs: [], planned: [], debts: [], goals: [], notes: [] })
 
 export default function CalendarPage() {
-  const { transactions, accountsById, accounts, fx, recurring, debts, goals, categoriesById, settings } = useData()
+  const { transactions, accountsById, accounts, fx, recurring, debts, goals, categoriesById, settings, notes, scenarios } = useData()
+  const [noteEdit, setNoteEdit] = useState<(Partial<DayNote> & { date: string }) | null>(null)
+  const [scenEdit, setScenEdit] = useState<(Partial<Scenario> & { date: string }) | null>(null)
+  const [horizon, setHorizon] = useLocalPref<string>('finanse.calendar.fcHorizon', '0')
   const today = useToday()
   const { openNew } = useTxEditor()
   const [month, setMonth] = useState(monthKey(today))
@@ -96,31 +104,46 @@ export default function CalendarPage() {
       if (g.archived || !g.deadline || g.deadline < gridFrom || g.deadline > gridTo) continue
       get(g.deadline).goals.push({ id: g.id, name: g.name, icon: g.icon, color: g.color })
     }
+    for (const n of notes) for (const d of noteOccurrences(n, gridFrom, gridTo, 62)) get(d).notes.push(n)
     for (const v of map.values()) v.txs.sort((a, b) => (b.time ?? '').localeCompare(a.time ?? ''))
     return map
-  }, [transactions, recurring, debts, goals, gridFrom, gridTo, accountsById, fx, today])
+  }, [transactions, recurring, debts, goals, notes, gridFrom, gridTo, accountsById, fx, today])
 
   const scopeIds = useMemo(
     () => (fcScope && accountsById.has(fcScope) ? [fcScope] : accounts.filter((a) => a.includeInTotal && !a.archived).map((a) => a.id)),
     [fcScope, accounts, accountsById],
   )
+  const h = Number(horizon) || 0
+  const hEnd = h > 0 ? endOfMonth(addMonths(monthStart, h - 1)) : gridTo
+  const fcTo = hEnd > gridTo ? hEnd : gridTo
   const forecast = useMemo(
     () =>
       balanceForecast(accounts, transactions, recurring, debts, fx, {
-        accountIds: scopeIds, from: gridFrom, to: gridTo, today, includeRecurring: showPlanned === '1', includeDebts: fcDebts === '1',
+        accountIds: scopeIds, from: gridFrom, to: fcTo, today, includeRecurring: showPlanned === '1', includeDebts: fcDebts === '1',
+        extra: notePlannedItems(notes, addDays(today, 1), fcTo),
       }),
-    [accounts, transactions, recurring, debts, fx, scopeIds, gridFrom, gridTo, today, showPlanned, fcDebts],
+    [accounts, transactions, recurring, debts, fx, scopeIds, gridFrom, fcTo, today, showPlanned, fcDebts, notes],
   )
   const fcByDay = useMemo(() => new Map(forecast.map((f) => [f.date, f])), [forecast])
-  const monthForecast = forecast.filter((f) => monthKey(f.date) === month)
+  const periodEnd = h > 0 ? hEnd : endOfMonth(monthStart)
+  const monthForecast = forecast.filter((f) => f.date >= monthStart && f.date <= periodEnd)
+  const activeScen = scenarios.filter((x) => x.enabled)
+  const scenDays = useMemo(() => (activeScen.length ? applyScenarios(monthForecast, activeScen, today) : []), [monthForecast, activeScen, today]) // eslint-disable-line react-hooks/exhaustive-deps
+  const scenSum = summarizeScenarios(scenDays)
   const lowest = monthForecast.filter((f) => f.forecast).reduce<(typeof forecast)[number] | null>((m, f) => (!m || f.balance < m.balance ? f : m), null)
   const endOfMonthBal = monthForecast[monthForecast.length - 1]
-  const chartData = monthForecast.map((f) => ({
-    label: String(parseISO(f.date).d),
+  const chartData = monthForecast.map((f, i) => ({
+    label: h > 0 ? `${parseISO(f.date).d}.${String(parseISO(f.date).m).padStart(2, '0')}` : String(parseISO(f.date).d),
     actual: !f.forecast ? f.balance : null,
     // Prognoza zaczyna się od dzisiejszego salda, aby linie się łączyły
     forecast: f.forecast || f.date === today ? f.balance : null,
+    scenario: scenDays.length && (f.forecast || f.date === today) ? scenDays[i].scenario : null,
   }))
+  const upcoming = useMemo(() => upcomingNotes(notes, today, 60, 12), [notes, today])
+  async function toggleDone(n: DayNote, date: string) {
+    const done = isNoteDone(n, date)
+    await saveRecord('notes', { ...n, doneDates: done ? n.doneDates.filter((d) => d !== date) : [...n.doneDates, date].slice(-500) })
+  }
 
   const monthTotals = useMemo(() => {
     let expense = 0
@@ -156,6 +179,7 @@ export default function CalendarPage() {
       <div className="row wrap small" style={{ gap: 14, marginBottom: 10 }}>
         <span>Wydatki: <Money value={-monthTotals.expense} currency={fx.baseCurrency} color="neg" /></span>
         <span>Przychody: <Money value={monthTotals.income} currency={fx.baseCurrency} color="pos" sign="always" /></span>
+        <span data-testid="calendar-net">Bilans: <b><Money value={monthTotals.income - monthTotals.expense} currency={fx.baseCurrency} color="auto" sign="always" /></b></span>
         {monthTotals.planned > 0 && <span className="muted">Zaplanowane wydatki: <Money value={monthTotals.planned} currency={fx.baseCurrency} /></span>}
       </div>
       <div className="calendar card flush" role="grid" aria-label={`Kalendarz ${monthName(m)} ${y}`} data-testid="calendar">
@@ -185,11 +209,12 @@ export default function CalendarPage() {
                   {fcByDay.get(d)!.forecast ? '≈' : ''}{signedCell(fcByDay.get(d)!.balance)}
                 </span>
               )}
-              {v && ((showPlanned === '1' && v.planned.length > 0) || v.debts.length > 0 || v.goals.length > 0) && (
+              {v && ((showPlanned === '1' && v.planned.length > 0) || v.debts.length > 0 || v.goals.length > 0 || v.notes.length > 0) && (
                 <span className="cal-marks" aria-hidden>
                   {showPlanned === '1' && v.planned.length > 0 && <i className="mk planned" />}
                   {v.debts.length > 0 && <i className="mk debt" />}
                   {v.goals.length > 0 && <i className="mk goal" />}
+                  {v.notes.slice(0, 2).map((n) => <i key={n.id} className="mk note" style={{ background: n.color }} />)}
                 </span>
               )}
             </button>
@@ -200,6 +225,7 @@ export default function CalendarPage() {
         <span><i className="mk planned" /> płatność zaplanowana</span>
         <span><i className="mk debt" /> termin długu</span>
         <span><i className="mk goal" /> termin celu</span>
+        <span><i className="mk note" /> notatka</span>
         <ToggleRow checked={showIncome === '1'} onChange={(v) => setShowIncome(v ? '1' : '0')} label="Przychody" />
         <ToggleRow checked={showPlanned === '1'} onChange={(v) => setShowPlanned(v ? '1' : '0')} label="Zaplanowane" />
         <ToggleRow checked={showBalance === '1'} onChange={(v) => setShowBalance(v ? '1' : '0')} label="Saldo dnia" />
@@ -217,7 +243,7 @@ export default function CalendarPage() {
           <div className="row wrap small" style={{ gap: 14 }}>
             {endOfMonthBal && (
               <span>
-                Na koniec miesiąca{endOfMonthBal.forecast ? ' (prognoza)' : ''}:{' '}
+                Na koniec {h > 0 ? `okresu (${dayHeading(endOfMonthBal.date, today).toLowerCase()})` : 'miesiąca'}{endOfMonthBal.forecast ? ' (prognoza)' : ''}:{' '}
                 <b data-testid="forecast-end"><Money value={endOfMonthBal.balance} currency={fx.baseCurrency} color={endOfMonthBal.balance < 0 ? 'neg' : 'none'} /></b>
               </span>
             )}
@@ -227,7 +253,48 @@ export default function CalendarPage() {
               </span>
             )}
           </div>
+          {scenSum && (
+            <div className="scen-compare small" data-testid="scenario-summary">
+              <div><span className="tiny muted">Bez zmian na koniec</span><b><Money value={scenSum.endBase} currency={fx.baseCurrency} /></b></div>
+              <div><span className="tiny muted">Ze scenariuszami</span><b data-testid="scenario-end"><Money value={scenSum.endScenario} currency={fx.baseCurrency} color={scenSum.endScenario < 0 ? 'neg' : 'none'} /></b></div>
+              <div><span className="tiny muted">Różnica</span><b><Money value={scenSum.totalEffect} currency={fx.baseCurrency} sign="always" color="auto" /></b></div>
+              {scenSum.lowScenario && <div><span className="tiny muted">Najniżej ze scenariuszami</span><b><Money value={scenSum.lowScenario.value} currency={fx.baseCurrency} color={scenSum.lowScenario.value < 0 ? 'neg' : 'none'} /></b><span className="tiny muted">{dayHeading(scenSum.lowScenario.date, today).toLowerCase()}</span></div>}
+              {scenSum.firstNegative && <div className="neg tiny" role="alert">Uwaga: ze scenariuszami saldo spadnie poniżej zera {dayHeading(scenSum.firstNegative, today).toLowerCase()}.</div>}
+            </div>
+          )}
           {chartData.length > 0 && <ForecastChart data={chartData} currency={fx.baseCurrency} ariaLabel="Saldo dzień po dniu z prognozą" />}
+          <div className="stack-sm" data-testid="scenarios">
+            <div className="row between wrap" style={{ gap: 8 }}>
+              <strong className="small">Scenariusze „co jeśli”</strong>
+              <div className="row" style={{ gap: 6 }}>
+                <select className="input" style={{ width: 'auto', minHeight: 34, padding: '4px 30px 4px 10px' }} value={horizon} onChange={(e) => setHorizon(e.target.value)} aria-label="Zakres prognozy" data-testid="forecast-horizon">
+                  <option value="0">Ten miesiąc</option>
+                  <option value="3">3 miesiące</option>
+                  <option value="6">6 miesięcy</option>
+                  <option value="12">12 miesięcy</option>
+                </select>
+                <button className="btn sm" type="button" onClick={() => setScenEdit({ date: addDays(today, 1) })} data-testid="scen-add"><Plus size={14} /> Scenariusz</button>
+              </div>
+            </div>
+            {scenarios.length === 0 ? (
+              <p className="tiny muted" style={{ margin: 0 }}>Dopisz hipotetyczny wydatek (np. nowy laptop 4000 zł) albo podwyżkę (+500 zł co miesiąc) i porównaj przebieg salda. Nic nie zostanie zaksięgowane.</p>
+            ) : (
+              <div className="list">
+                {scenarios.map((x) => (
+                  <div key={x.id} className="list-item" data-testid="scenario-row">
+                    <input type="checkbox" checked={x.enabled} aria-label={`Włącz scenariusz ${x.name}`} onChange={(e) => void saveRecord('scenarios', { ...x, enabled: e.target.checked })} />
+                    <div className="grow">
+                      <div className="title small">{x.name}</div>
+                      <div className="sub">{SCENARIO_REPEAT_LABELS[x.repeat]} · od {dayHeading(x.date, today).toLowerCase()}{x.until ? ` do ${dayHeading(x.until, today).toLowerCase()}` : ''}</div>
+                    </div>
+                    <Money value={x.type === 'income' ? x.amount : -x.amount} currency={fx.baseCurrency} sign="always" color={x.type === 'income' ? 'pos' : 'neg'} className="small" />
+                    <button className="icon-btn" type="button" aria-label="Edytuj scenariusz" onClick={() => setScenEdit(x)}><Pencil size={15} /></button>
+                    <button className="icon-btn" type="button" aria-label="Usuń scenariusz" onClick={() => void deleteRecord('scenarios', x.id)}><Trash2 size={15} /></button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="row wrap" style={{ gap: 14 }}>
             <ToggleRow checked={showPlanned === '1'} onChange={(v) => setShowPlanned(v ? '1' : '0')} label="Uwzględniaj regularne płatności" />
             <ToggleRow checked={fcDebts === '1'} onChange={(v) => setFcDebts(v ? '1' : '0')} label="Uwzględniaj raty i zwroty długów" />
@@ -241,9 +308,14 @@ export default function CalendarPage() {
       <div className="card" data-testid="calendar-day">
         <div className="card-head">
           <h2 style={{ textTransform: 'none' }}>{dayHeading(selected, today)}</h2>
-          <button className="btn sm primary" type="button" onClick={() => openNew({ date: selected })} data-testid="calendar-add">
-            <Plus size={15} /> Dodaj operację
-          </button>
+          <div className="row" style={{ gap: 6 }}>
+            <button className="btn sm" type="button" onClick={() => setNoteEdit({ date: selected })} data-testid="note-add">
+              <StickyNote size={15} /> Notatka
+            </button>
+            <button className="btn sm primary" type="button" onClick={() => openNew({ date: selected })} data-testid="calendar-add">
+              <Plus size={15} /> Dodaj operację
+            </button>
+          </div>
         </div>
         {showBalance === '1' && fcByDay.get(selected) && (
           <div className="small" style={{ marginBottom: 8 }} data-testid="day-balance">
@@ -262,9 +334,36 @@ export default function CalendarPage() {
           <div className="row small" style={{ gap: 14, marginBottom: 8 }}>
             {sel.expense > 0 && <span>Wydatki: <Money value={-sel.expense} currency={fx.baseCurrency} color="neg" /></span>}
             {sel.income > 0 && <span>Przychody: <Money value={sel.income} currency={fx.baseCurrency} color="pos" sign="always" /></span>}
+            <span>Bilans: <b><Money value={sel.income - sel.expense} currency={fx.baseCurrency} color="auto" sign="always" /></b></span>
           </div>
         )}
-        {sel.txs.length === 0 && sel.planned.length === 0 && sel.debts.length === 0 && sel.goals.length === 0 && (
+        {sel.notes.length > 0 && (
+          <div className="list" style={{ marginBottom: 8 }} data-testid="day-notes">
+            {sel.notes.map((n) => {
+              const done = isNoteDone(n, selected)
+              return (
+                <div key={n.id} className={`list-item note-item ${done ? 'done' : ''}`} data-testid="day-note">
+                  <span className="note-bar" style={{ background: n.color }} />
+                  <button className="icon-btn" type="button" aria-label={done ? 'Oznacz jako niezrobione' : 'Oznacz jako zrobione'} aria-pressed={done} onClick={() => void toggleDone(n, selected)}>
+                    <Check size={16} className={done ? 'pos' : 'faint'} />
+                  </button>
+                  <div className="grow">
+                    <div className="title small">{n.title}</div>
+                    <div className="sub">{n.repeat !== 'none' && <><Repeat size={11} /> {NOTE_REPEAT_LABELS[n.repeat].toLowerCase()} · </>}{n.note || (n.amount ? (n.inForecast ? 'wliczone do prognozy' : 'poza prognozą') : 'notatka')}</div>
+                  </div>
+                  {n.amount != null && <Money value={n.kind === 'income' ? n.amount : -n.amount} currency={fx.baseCurrency} sign="always" color={n.kind === 'income' ? 'pos' : 'neg'} className="small" />}
+                  {n.amount != null && !done && (
+                    <button className="btn sm ghost" type="button" title="Dodaj operację na podstawie notatki" onClick={() => openNew({ date: selected, title: n.title, amount: n.amount!, type: n.kind })}>
+                      <Plus size={14} />
+                    </button>
+                  )}
+                  <button className="icon-btn" type="button" aria-label="Edytuj notatkę" onClick={() => setNoteEdit(n)}><Pencil size={15} /></button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+        {sel.txs.length === 0 && sel.planned.length === 0 && sel.debts.length === 0 && sel.goals.length === 0 && sel.notes.length === 0 && (
           <p className="muted small" style={{ margin: 0 }}>Brak operacji i terminów tego dnia.</p>
         )}
         {sel.txs.length > 0 && <div className="list">{sel.txs.map((t) => <TxRow key={t.id} t={t} />)}</div>}
@@ -320,6 +419,25 @@ export default function CalendarPage() {
           </>
         )}
       </div>
+      {upcoming.length > 0 && (
+        <div className="card" style={{ marginTop: 14 }} data-testid="upcoming-notes">
+          <div className="card-head"><h2>Nadchodzące notatki i plany</h2></div>
+          <div className="list">
+            {upcoming.map(({ note: n, date }) => (
+              <button key={`${n.id}-${date}`} type="button" className="list-item" onClick={() => { setMonth(monthKey(date)); setSelected(date) }}>
+                <span className="note-bar" style={{ background: n.color }} />
+                <div className="grow">
+                  <div className="title small">{n.title}</div>
+                  <div className="sub">{dayHeading(date, today)}</div>
+                </div>
+                {n.amount != null && <Money value={n.kind === 'income' ? n.amount : -n.amount} currency={fx.baseCurrency} sign="always" color={n.kind === 'income' ? 'pos' : 'neg'} className="small" />}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {noteEdit && <NoteEditor initial={noteEdit} onClose={() => setNoteEdit(null)} />}
+      {scenEdit && <ScenarioEditor initial={scenEdit} onClose={() => setScenEdit(null)} />}
       <p className="tiny faint" style={{ marginTop: 10 }}>
         Kwoty dzienne w {settings.baseCurrency}, bez przelewów między własnymi kontami. Zaplanowane płatności pochodzą z „Regularnych płatności”.
       </p>

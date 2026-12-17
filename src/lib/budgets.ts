@@ -7,7 +7,7 @@ import {
   addDays, addMonths, inRange, monthKey, monthRange, rangeFor, startOfMonth, startOfWeek, todayISO,
   type DateRange, type ISODate,
 } from './dates'
-import { txInBase, withDescendants, type FxSettings } from './finance'
+import { txInCategories, valueInCategories, withDescendants, type FxSettings } from './finance'
 
 export interface BudgetStatus {
   budget: Budget
@@ -72,9 +72,9 @@ export function categorySpentInRange(
   let spent = 0
   for (const t of txs) {
     if (t.deleted === 1 || t.type !== 'expense') continue
-    if (!t.categoryId || !ids.has(t.categoryId)) continue
+    if (!txInCategories(t, ids)) continue
     if (!inRange(t.date, range)) continue
-    spent += txInBase(t, accs, fx) ?? 0
+    spent += valueInCategories(t, ids, accs, fx) ?? 0
   }
   return spent
 }
@@ -118,10 +118,10 @@ export function rolloverCarry(
   const accs = new Map(accounts.map((a) => [a.id, a]))
   const byPeriod = new Map<ISODate, number>()
   for (const t of txs) {
-    if (t.deleted === 1 || t.type !== 'expense' || !t.categoryId || !ids.has(t.categoryId)) continue
+    if (t.deleted === 1 || t.type !== 'expense' || !txInCategories(t, ids)) continue
     if (t.date < p || t.date >= periodStart) continue
     const key = period === 'week' ? startOfWeek(t.date) : startOfMonth(t.date)
-    byPeriod.set(key, (byPeriod.get(key) ?? 0) + (txInBase(t, accs, fx) ?? 0))
+    byPeriod.set(key, (byPeriod.get(key) ?? 0) + (valueInCategories(t, ids, accs, fx) ?? 0))
   }
   let carry = 0
   for (let q = p; q < periodStart; q = nextPeriodStart(period, q)) {

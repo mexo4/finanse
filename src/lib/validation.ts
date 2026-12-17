@@ -66,12 +66,20 @@ export const transactionSchema = z
     note: text(2000),
     tags: z.array(z.string().max(40)).max(20),
     recurringId: id.nullable(),
+    splits: z.array(z.object({ categoryId: id, amount: positiveMinor, note: text(120) })).max(30).nullable().optional(),
   })
   .superRefine((t, ctx) => {
     if (t.type === 'transfer') {
       if (!t.toAccountId) ctx.addIssue({ code: 'custom', message: 'Wybierz konto docelowe', path: ['toAccountId'] })
       if (t.toAccountId === t.accountId)
         ctx.addIssue({ code: 'custom', message: 'Konta przelewu muszą być różne', path: ['toAccountId'] })
+    }
+    if (t.splits && t.splits.length > 0) {
+      if (t.type === 'transfer') ctx.addIssue({ code: 'custom', message: 'Przelewu nie można podzielić na kategorie', path: ['splits'] })
+      if (t.splits.length < 2) ctx.addIssue({ code: 'custom', message: 'Podział wymaga co najmniej dwóch części', path: ['splits'] })
+      const sum = t.splits.reduce((s, p) => s + p.amount, 0)
+      if (sum !== t.amount) ctx.addIssue({ code: 'custom', message: 'Suma części podziału musi być równa kwocie operacji', path: ['splits'] })
+      if (t.categoryId !== t.splits[0].categoryId) ctx.addIssue({ code: 'custom', message: 'Kategoria operacji musi być kategorią pierwszej części', path: ['categoryId'] })
     }
   })
 
@@ -201,8 +209,41 @@ export const reportSchema = z.object({
   color,
   pinned: z.boolean(),
   note: text(1000),
+  indicators: z
+    .array(z.object({ name: z.string().trim().min(1, 'Podaj nazwę wskaźnika').max(60), expr: z.string().trim().min(1, 'Wpisz formułę').max(300), format: z.enum(['percent', 'money', 'number']) }))
+    .max(12)
+    .optional(),
   sortOrder: z.number().int(),
 })
+
+export const noteSchema = z.object({
+  ...base,
+  date: isoDate,
+  title: z.string().trim().min(1, 'Wpisz treść notatki').max(120),
+  note: text(1000),
+  amount: positiveMinor.nullable(),
+  kind: z.enum(['expense', 'income']),
+  repeat: z.enum(['none', 'monthly', 'yearly']),
+  color,
+  doneDates: z.array(isoDate).max(500),
+  inForecast: z.boolean(),
+})
+
+export const scenarioSchema = z
+  .object({
+    ...base,
+    name: z.string().trim().min(1, 'Podaj nazwę scenariusza').max(80),
+    type: z.enum(['expense', 'income']),
+    amount: positiveMinor,
+    date: isoDate,
+    repeat: z.enum(['once', 'weekly', 'monthly', 'yearly']),
+    until: isoDate.nullable(),
+    enabled: z.boolean(),
+    sortOrder: z.number().int(),
+  })
+  .superRefine((s, ctx) => {
+    if (s.until && s.until < s.date) ctx.addIssue({ code: 'custom', path: ['until'], message: 'Data końca nie może być przed datą początku' })
+  })
 
 // Kopie operacji w historii sprawdzamy luźno: muszą mieć identyfikator i rozsądny rozmiar.
 const txSnapshot = z.object({ id, type: z.string(), amount: z.number(), accountId: z.string(), date: z.string() }).passthrough()
@@ -285,6 +326,8 @@ export const SCHEMAS: Record<EntityName, z.ZodType> = {
   reports: reportSchema,
   history: historySchema,
   words: wordSchema,
+  notes: noteSchema,
+  scenarios: scenarioSchema,
 }
 
 /** Usuwa pola lokalne i waliduje rekord encji. */

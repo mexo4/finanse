@@ -53,6 +53,8 @@ const PREFIX: Record<EntityName, string> = {
   reports: 'rep',
   history: 'hist',
   words: 'word',
+  notes: 'note',
+  scenarios: 'scen',
 }
 
 /* ---------- Historia zmian operacji ---------- */
@@ -204,6 +206,7 @@ export async function deleteAccount(id: string): Promise<void> {
 export async function deleteCategory(id: string): Promise<void> {
   const used =
     (await db.transactions.where('categoryId').equals(id).filter((t) => t.deleted !== 1).count()) +
+    (await db.transactions.filter((t) => t.deleted !== 1 && !!t.splits?.some((p) => p.categoryId === id)).count()) +
     (await db.recurring.filter((r) => r.deleted !== 1 && r.categoryId === id).count()) +
     (await db.categories.where('parentId').equals(id).filter((c) => c.deleted !== 1).count()) +
     (await db.templates.filter((t) => t.deleted !== 1 && t.categoryId === id).count())
@@ -226,9 +229,22 @@ export async function saveTransaction(draft: Draft<Transaction>, opts?: WriteOpt
     if (to.id === acc.id) throw new ValidationError('Konto źródłowe i docelowe muszą być różne')
     if (to.currency === acc.currency) draft = { ...draft, toAmount: null }
     else if (!draft.toAmount) throw new ValidationError('Podaj kwotę w walucie konta docelowego')
-    draft = { ...draft, categoryId: null }
+    draft = { ...draft, categoryId: null, splits: null }
   } else {
     draft = { ...draft, toAccountId: null, toAmount: null }
+    if (draft.splits && draft.splits.length > 0) {
+      if (draft.splits.length < 2) throw new ValidationError('Podział wymaga co najmniej dwóch części')
+      const sum = draft.splits.reduce((s, p) => s + p.amount, 0)
+      if (sum !== draft.amount) throw new ValidationError('Suma części podziału musi być równa kwocie operacji')
+      for (const p of draft.splits) {
+        const cat = await db.categories.get(p.categoryId)
+        if (!cat || cat.deleted === 1) throw new ValidationError('Kategoria w podziale nie istnieje')
+        if (cat.kind !== draft.type) throw new ValidationError(`Kategoria „${cat.name}” nie pasuje do rodzaju operacji`)
+      }
+      draft = { ...draft, categoryId: draft.splits[0].categoryId }
+    } else {
+      draft = { ...draft, splits: null }
+    }
     if (draft.categoryId) {
       const cat = await db.categories.get(draft.categoryId)
       if (!cat || cat.deleted === 1) throw new ValidationError('Wybrana kategoria nie istnieje')

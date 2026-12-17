@@ -349,7 +349,7 @@ describe('synchronizacja (symulowany serwer)', () => {
     expect((await db.transactions.get('tx_phone'))?.title).toBe('Z telefonu')
     expect((await db.templates.get(tpl.id))?.dirty).toBe(1)
     expect(getSyncState().status).toBe('error')
-    expect(getSyncState().error).toContain('migrations_004')
+    expect(getSyncState().error).toContain('migrations_005')
     // Po aktualizacji bazy szablon zostaje wysłany automatycznie
     rejectEntities.clear()
     await syncNow()

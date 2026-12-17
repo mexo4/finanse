@@ -136,6 +136,7 @@ export default function Transactions() {
         <span>{filtered.length} operacji</span>
         <span>Przychody: <Money value={totals.income} currency={fx.baseCurrency} color="pos" /></span>
         <span>Wydatki: <Money value={totals.expense} currency={fx.baseCurrency} color="neg" /></span>
+        <span data-testid="tx-net">Bilans: <Money value={totals.income - totals.expense} currency={fx.baseCurrency} color="auto" sign="always" /></span>
       </div>
 
       {filtered.length === 0 ? (

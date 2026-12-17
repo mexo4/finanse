@@ -9,7 +9,7 @@ import { useData } from '../state/data'
 import type { Category, CategoryKind } from '../db/types'
 import { deleteCategory, saveRecord } from '../db/repo'
 import { addMonths, endOfMonth, monthKey, startOfMonth, todayISO } from '../lib/dates'
-import { timeSeries, withDescendants } from '../lib/finance'
+import { timeSeries, txInCategories, withDescendants } from '../lib/finance'
 import { txLink } from '../lib/links'
 
 export default function Categories() {
@@ -101,7 +101,7 @@ function CategorySheet({
   const parent = c.parentId ? categories.find((x) => x.id === c.parentId) : undefined
   const subs = categories.filter((s) => s.parentId === c.id)
   const ids = withDescendants([c.id], categories)
-  const count = transactions.filter((t) => t.categoryId && ids.has(t.categoryId)).length
+  const count = transactions.filter((t) => txInCategories(t, ids)).length
   const key = c.kind === 'income' ? 'income' : 'expense'
   const thisMonth = history.find((p) => p.key === monthKey(today))?.[key] ?? 0
   const total12 = history.reduce((s, p) => s + p[key], 0)

@@ -256,22 +256,25 @@ export function CategoryDonut({
 
 /** Saldo dzień po dniu: linia ciągła = rzeczywiste, przerywana = prognoza. */
 export function ForecastChart({
-  data, currency, ariaLabel,
+  data, currency, ariaLabel, scenarioLabel = 'Scenariusz „co jeśli”',
 }: {
-  data: { label: string; actual: number | null; forecast: number | null }[]
+  data: { label: string; actual: number | null; forecast: number | null; scenario?: number | null }[]
   currency: string
   ariaLabel: string
+  scenarioLabel?: string
 }) {
   const tick = compactTick(currency)
   const interval = data.length > 16 ? Math.ceil(data.length / 8) - 1 : 0
   const hasForecast = data.some((d) => d.forecast !== null)
-  const hasNeg = data.some((d) => (d.actual ?? 0) < 0 || (d.forecast ?? 0) < 0)
+  const hasScenario = data.some((d) => d.scenario != null)
+  const hasNeg = data.some((d) => (d.actual ?? 0) < 0 || (d.forecast ?? 0) < 0 || (d.scenario ?? 0) < 0)
   return (
     <div>
       {hasForecast && (
         <div className="legend" style={{ marginBottom: 8 }}>
           <span><i style={{ background: 'var(--accent)' }} />Saldo rzeczywiste</span>
-          <span><i style={{ background: 'repeating-linear-gradient(90deg, var(--accent) 0 4px, transparent 4px 7px)' }} />Prognoza</span>
+          <span><i style={{ background: 'repeating-linear-gradient(90deg, var(--accent) 0 4px, transparent 4px 7px)' }} />Prognoza{hasScenario ? ' bez zmian' : ''}</span>
+          {hasScenario && <span data-testid="legend-scenario"><i style={{ background: 'repeating-linear-gradient(90deg, var(--series-2) 0 4px, transparent 4px 7px)' }} />{scenarioLabel}</span>}
         </div>
       )}
       <div className="chart" role="img" aria-label={ariaLabel} data-testid="forecast-chart">
@@ -285,21 +288,31 @@ export function ForecastChart({
               cursor={{ stroke: 'var(--text-3)', strokeWidth: 1 }}
               content={({ active, payload }) => {
                 if (!active || !payload?.length) return null
-                const p = payload[0].payload as { label: string; actual: number | null; forecast: number | null }
+                const p = payload[0].payload as { label: string; actual: number | null; forecast: number | null; scenario?: number | null }
                 const v = p.actual ?? p.forecast
                 return (
                   <div className="chart-tooltip">
                     <div className="t">{p.label}</div>
                     <div className="row between" style={{ gap: 16 }}>
-                      <span>{p.actual !== null ? 'Saldo' : 'Prognoza'}</span>
+                      <span>{p.actual !== null ? 'Saldo' : hasScenario ? 'Bez zmian' : 'Prognoza'}</span>
                       <b className="amount">{formatMoney(Number(v ?? 0), currency)}</b>
                     </div>
+                    {p.scenario != null && p.actual === null && (
+                      <>
+                        <div className="row between" style={{ gap: 16 }}>
+                          <span>Ze scenariuszem</span>
+                          <b className="amount">{formatMoney(p.scenario, currency)}</b>
+                        </div>
+                        <div className="tiny muted">Różnica: {formatMoney(p.scenario - Number(v ?? 0), currency)}</div>
+                      </>
+                    )}
                   </div>
                 )
               }}
             />
             <Line type="stepAfter" dataKey="actual" stroke="var(--accent)" strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false} activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }} />
             <Line type="stepAfter" dataKey="forecast" stroke="var(--accent)" strokeWidth={2} strokeDasharray="5 4" dot={false} isAnimationActive={false} connectNulls={false} activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }} />
+            {hasScenario && <Line type="stepAfter" dataKey="scenario" stroke="var(--series-2)" strokeWidth={2} strokeDasharray="2 3" dot={false} isAnimationActive={false} connectNulls={false} activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }} />}
           </LineChart>
         </ResponsiveContainer>
       </div>

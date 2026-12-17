@@ -74,6 +74,10 @@ export function AccountFlowsCard({ account }: { account: Account }) {
           <span className="k">Wydatki</span>
           <span className="v"><Money value={f.expense} currency={cur} /></span>
         </div>
+        <div className="mini-stat">
+          <span className="k">Bilans (przychody − wydatki)</span>
+          <span className="v"><Money value={f.income - f.expense} currency={cur} color="auto" sign="always" /></span>
+        </div>
       </div>
 
       {f.counterparts.length > 0 && (

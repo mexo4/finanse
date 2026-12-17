@@ -2896,3 +2896,38 @@ a.chip {
     font-size: 13px;
   }
 }
+
+/* ---------- Podział operacji na kategorie ---------- */
+.split-editor { border: 1px solid var(--border); border-radius: var(--radius-sm, 10px); padding: 10px; background: var(--surface-2, transparent); }
+.split-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(80px, .7fr) minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.split-row .split-actions { gap: 2px; }
+.split-toggle { align-self: flex-start; }
+.split-view { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.split-view li { display: flex; gap: 8px; align-items: baseline; }
+@media (max-width: 560px) {
+  .split-row { grid-template-columns: minmax(0, 1fr) 96px auto; }
+  .split-row .split-note { grid-column: 1 / 3; grid-row: 2; }
+  .split-row .split-actions { grid-row: 1; grid-column: 3; }
+  .split-row { padding-bottom: 6px; border-bottom: 1px dashed var(--border); }
+}
+
+/* ---------- Własne wskaźniki (formuły) ---------- */
+.ind-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.ind-card { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; min-width: 0; display: grid; gap: 2px; }
+.ind-card .kpi { font-size: 1.25rem; }
+.ind-edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto auto; gap: 6px; align-items: start; }
+.ind-edit .tiny { grid-column: 1 / -1; }
+.var-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.var-list button { font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px dashed var(--border-strong); background: transparent; color: var(--text-2); cursor: pointer; }
+@media (max-width: 560px) {
+  .ind-edit { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .ind-edit .ind-expr { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* ---------- Notatki w kalendarzu i scenariusze ---------- */
+.mk.note { background: var(--series-2); border-radius: 2px; }
+.note-bar { width: 4px; align-self: stretch; border-radius: 2px; flex: none; }
+.note-item.done .title { text-decoration: line-through; color: var(--text-3); }
+.scen-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.scen-compare > div { display: grid; gap: 2px; }
+.scen-compare > .neg { grid-column: 1 / -1; }

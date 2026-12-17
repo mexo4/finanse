@@ -29,6 +29,8 @@ export interface ForecastOptions {
   today: ISODate
   includeRecurring: boolean
   includeDebts: boolean
+  /** Dodatkowe pozycje (np. notatki z kwotą); uwzględniane tylko w dniach przyszłych */
+  extra?: { date: ISODate; label: string; amount: number }[]
 }
 
 type Move = Pick<Transaction, 'type' | 'amount' | 'accountId' | 'toAccountId' | 'toAmount'>
@@ -105,6 +107,10 @@ export function balanceForecast(
         }
       }
     }
+  }
+
+  for (const x of o.extra ?? []) {
+    if (x.date >= firstFuture && x.date <= o.to) add(x.date, x.label, x.amount)
   }
 
   const out: ForecastDay[] = []

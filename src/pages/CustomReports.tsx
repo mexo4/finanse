@@ -22,6 +22,8 @@ import {
 import { customReportSheets, safeFileName } from '../lib/reportExport'
 import { downloadSheets } from '../lib/sheet'
 import { formatDate, type DateFormat } from '../lib/dates'
+import { FORMULA_VARIABLES, formatIndicator, formulaError, guessFormat, type IndicatorFormat } from '../lib/formula'
+import { Calculator } from 'lucide-react'
 
 /* ---------------- Gotowe wzory ---------------- */
 
@@ -37,6 +39,17 @@ export const REPORT_PRESETS: { key: string; label: string; def: Partial<ReportDe
   { key: 'konta', label: 'Wydatki według kont', def: { metric: 'expense', groupBy: 'account', chart: 'pie', period: { preset: 'thisMonth', from: null, to: null } } },
   { key: 'sredni', label: 'Średni wydatek miesiąc po miesiącu', def: { metric: 'avgExpense', groupBy: 'month', chart: 'line', period: { preset: 'last12m', from: null, to: null }, showAverage: true } },
   { key: 'liczba', label: 'Liczba operacji tygodniowo', def: { metric: 'count', groupBy: 'week', chart: 'bar', period: { preset: 'last90', from: null, to: null }, showAverage: true, showValues: false } },
+  {
+    key: 'wskazniki', label: 'Wskaźniki: stopa oszczędności i udział jedzenia',
+    def: {
+      metric: 'net', groupBy: 'month', chart: 'bar', period: { preset: 'last12m', from: null, to: null }, showValues: false,
+      indicators: [
+        { name: 'Stopa oszczędności', expr: 'bilans ÷ przychody', format: 'percent' },
+        { name: 'Wydatki ÷ przychody', expr: 'wydatki ÷ przychody', format: 'percent' },
+        { name: 'Średnio dziennie', expr: 'wydatki ÷ dni', format: 'money' },
+      ],
+    },
+  },
   { key: 'dzien-miesiaca', label: 'W które dni miesiąca wydaję najwięcej', def: { metric: 'expense', groupBy: 'dayOfMonth', chart: 'bar', period: { preset: 'last365', from: null, to: null }, sort: 'label', showValues: false } },
 ]
 
@@ -47,7 +60,7 @@ export function presetDef(key: string | null): ReportDef {
 
 export function toDef(r: SavedReport): ReportDef {
   const { id: _i, createdAt: _c, updatedAt: _u, deleted: _d, dirty: _y, sortOrder: _s, ...def } = r
-  return def
+  return { ...def, indicators: def.indicators ?? [] }
 }
 
 export function useReportResult(def: ReportDef): ReportResult {
@@ -388,6 +401,8 @@ function Builder({ existing, initial }: { existing?: SavedReport; initial: Repor
             </div>
           </section>
 
+          <IndicatorEditor def={def} setDef={setDef} res={res} currency={settings.baseCurrency} />
+
           <section className="card stack-sm">
             <h2 className="card-title" style={{ marginTop: 0 }}>Okresy</h2>
             {periodFields('period', def.compare === 'none' ? 'Okres' : 'Okres A')}
@@ -488,5 +503,91 @@ function Builder({ existing, initial }: { existing?: SavedReport; initial: Repor
         </div>
       </div>
     </>
+  )
+}
+
+/* ---------------- Wskaźniki (formuły) ---------------- */
+
+const FORMAT_LABELS: Record<IndicatorFormat, string> = { percent: 'Procent', money: 'Kwota', number: 'Liczba' }
+
+function IndicatorEditor({ def, setDef, res, currency }: { def: ReportDef; setDef: React.Dispatch<React.SetStateAction<ReportDef>>; res: ReportResult; currency: string }) {
+  const { categories } = useData()
+  const list = def.indicators ?? []
+  const [focus, setFocus] = useState(0)
+  const update = (i: number, patch: Partial<NonNullable<ReportDef['indicators']>[number]>) =>
+    setDef((d) => ({ ...d, indicators: (d.indicators ?? []).map((x, j) => (j === i ? { ...x, ...patch } : x)) }))
+  const add = (name = 'Nowy wskaźnik', expr = '') => {
+    setDef((d) => ({ ...d, indicators: [...(d.indicators ?? []), { name, expr, format: expr ? guessFormat(expr) : 'percent' }].slice(0, 12) }))
+    setFocus(list.length)
+  }
+  const insert = (v: string) => {
+    if (!list.length) return add('Nowy wskaźnik', v)
+    const i = Math.min(focus, list.length - 1)
+    const cur = list[i].expr
+    update(i, { expr: `${cur}${cur && !/[\s(+\-*/×÷]$/.test(cur) ? ' ' : ''}${v}`.slice(0, 300) })
+  }
+  const rootNames = categories.filter((c) => !c.parentId && !c.archived && c.deleted !== 1).slice(0, 14)
+  const catToken = (name: string) => (/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) ? name.toLowerCase() : `[${name}]`)
+  return (
+    <section className="card stack-sm" data-testid="rb-indicators">
+      <h2 className="card-title" style={{ marginTop: 0 }}><Calculator size={16} /> Wskaźniki (własne formuły)</h2>
+      <p className="tiny muted" style={{ margin: 0 }}>
+        Np. <code>jedzenie ÷ przychody</code>, <code>bilans / przychody</code>, <code>[Dom i rachunki] + transport</code>, <code>wydatki ÷ dni</code>.
+        Działania: + − × ÷ ( ). Kategoria obejmuje podkategorie i części podzielonych operacji. Wskaźniki uwzględniają filtr kont; pozostałe filtry dotyczą tylko wykresu.
+      </p>
+      {list.map((ind, i) => {
+        const err = ind.expr.trim() ? formulaError(ind.expr, categories) : null
+        const r = res.indicators[i]
+        return (
+          <div key={i} className="ind-edit" data-testid="rb-indicator">
+            <input className="input" value={ind.name} maxLength={60} onChange={(e) => update(i, { name: e.target.value })} aria-label="Nazwa wskaźnika" placeholder="Nazwa" data-testid="rb-ind-name" />
+            <input
+              className={`input ind-expr ${err ? 'invalid' : ''}`}
+              value={ind.expr}
+              maxLength={300}
+              onFocus={() => setFocus(i)}
+              onChange={(e) => update(i, { expr: e.target.value })}
+              aria-label="Formuła"
+              aria-invalid={!!err}
+              placeholder="np. jedzenie ÷ przychody"
+              spellCheck={false}
+              autoCapitalize="off"
+              data-testid="rb-ind-expr"
+            />
+            <select className="input" value={ind.format} onChange={(e) => update(i, { format: e.target.value as IndicatorFormat })} aria-label="Format wyniku">
+              {(Object.keys(FORMAT_LABELS) as IndicatorFormat[]).map((f) => <option key={f} value={f}>{FORMAT_LABELS[f]}</option>)}
+            </select>
+            <div className="row" style={{ gap: 2 }}>
+              <button type="button" className="icon-btn" aria-label="W górę" disabled={i === 0} onClick={() => setDef((d) => {
+                const a = [...(d.indicators ?? [])]
+                ;[a[i - 1], a[i]] = [a[i], a[i - 1]]
+                return { ...d, indicators: a }
+              })}><ArrowUp size={15} /></button>
+              <button type="button" className="icon-btn" aria-label="Usuń wskaźnik" onClick={() => setDef((d) => ({ ...d, indicators: (d.indicators ?? []).filter((_, j) => j !== i) }))}><Trash2 size={15} /></button>
+            </div>
+            <div className="tiny">
+              {err ? <span className="neg">{err}</span> : r && !r.error && ind.expr.trim() ? (
+                <span className="muted">Wynik: <b data-testid="rb-ind-result">{formatIndicator(r.a, ind.format, currency)}</b>{r.b !== null || res.rangeB ? ` · okres B: ${formatIndicator(r.b, ind.format, currency)}` : ''}</span>
+              ) : null}
+            </div>
+          </div>
+        )
+      })}
+      <div className="field">
+        <span className="tiny muted">Wstaw do formuły{list.length ? ` nr ${Math.min(focus, list.length - 1) + 1}` : ''}:</span>
+        <div className="var-list">
+          {FORMULA_VARIABLES.filter((v) => !v.name.startsWith('[') && !v.name.startsWith('#') && v.name !== 'jedzenie').map((v) => (
+            <button key={v.name} type="button" title={v.desc} onClick={() => insert(v.name)}>{v.name}</button>
+          ))}
+          {['+', '−', '×', '÷', '(', ')'].map((o) => <button key={o} type="button" onClick={() => insert(o === '−' ? '-' : o)}>{o}</button>)}
+          {rootNames.map((c) => <button key={c.id} type="button" title="Kategoria (z podkategoriami)" onClick={() => insert(catToken(c.name))}>{catToken(c.name)}</button>)}
+        </div>
+      </div>
+      <div className="row wrap" style={{ gap: 6 }}>
+        <button type="button" className="btn sm" onClick={() => add()} disabled={list.length >= 12} data-testid="rb-ind-add"><Plus size={14} /> Dodaj wskaźnik</button>
+        <button type="button" className="btn sm ghost" onClick={() => add('Stopa oszczędności', 'bilans ÷ przychody')} disabled={list.length >= 12}>+ Stopa oszczędności</button>
+        <button type="button" className="btn sm ghost" onClick={() => add('Średnio dziennie', 'wydatki ÷ dni')} disabled={list.length >= 12}>+ Średnio dziennie</button>
+      </div>
+    </section>
   )
 }

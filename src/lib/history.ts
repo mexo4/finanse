@@ -24,6 +24,7 @@ export const FIELD_LABELS: Partial<Record<keyof Transaction, string>> = {
   title: 'Opis',
   note: 'Notatka',
   tags: 'Tagi',
+  splits: 'Podział',
 }
 
 /** Lista zmienionych pól między dwiema wersjami operacji. */

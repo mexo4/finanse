@@ -25,6 +25,8 @@ const ENTITY_LABELS: Record<string, string> = {
   reports: 'Własne raporty',
   history: 'Historia zmian',
   words: 'Słownik szybkiego wpisu',
+  notes: 'Notatki w kalendarzu',
+  scenarios: 'Scenariusze prognozy',
 }
 
 export default function SettingsPage() {

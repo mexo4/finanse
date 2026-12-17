@@ -36,7 +36,12 @@ export function TxRow({ t, showDate, contextAccountId }: { t: Transaction; showD
     }
   } else {
     title = t.title || cat?.name || (t.type === 'income' ? 'Przychód' : 'Wydatek')
-    sub = [t.title ? categoryLabel(t.categoryId, categoriesById) : null, acc?.name].filter(Boolean).join(' · ')
+    const split = t.splits && t.splits.length > 1
+    const catText = split
+      ? t.splits!.map((p) => categoriesById.get(p.categoryId)?.name ?? '?').join(' + ')
+      : t.title ? categoryLabel(t.categoryId, categoriesById) : null
+    if (split && !t.title) title = 'Operacja podzielona'
+    sub = [catText, acc?.name].filter(Boolean).join(' · ')
     signed = t.type === 'income' ? t.amount : -t.amount
     color = t.type === 'income' ? 'pos' : 'neg'
   }

@@ -16,7 +16,7 @@ export function transactionsToCsv(txs: Transaction[], accounts: Account[], categ
   const cat = new Map(categories.map((c) => [c.id, c]))
   const header = [
     'Data', 'Godzina', 'Rodzaj', 'Kwota', 'Waluta', 'Konto', 'Konto docelowe', 'Kwota docelowa',
-    'Kategoria', 'Podkategoria', 'Tytuł', 'Opis', 'Oznaczenia', 'ID',
+    'Kategoria', 'Podkategoria', 'Tytuł', 'Opis', 'Oznaczenia', 'ID', 'Podział',
   ]
   const rows = [header.join(';')]
   for (const t of txs) {
@@ -44,6 +44,10 @@ export function transactionsToCsv(txs: Transaction[], accounts: Account[], categ
         t.note,
         t.tags.join(', '),
         t.id,
+        // Podział na kategorie: „Jedzenie 30,00 | Chemia 15,20”
+        (t.type !== 'transfer' && t.splits && t.splits.length > 1
+          ? t.splits.map((p) => `${cat.get(p.categoryId)?.name ?? '?'} ${minorToDecimalString(p.amount, currencyDecimals(cur)).replace('.', ',')}${p.note ? ` (${p.note})` : ''}`).join(' | ')
+          : ''),
       ]
         .map((v) => cell(String(v)))
         .join(';'),

@@ -98,6 +98,10 @@ export default function Reports() {
                 {cmp.changePct == null ? 'brak danych z poprzedniego okresu' : formatPercent(cmp.changePct, 0)}
               </span>
             </div>
+            <div className="stat" style={{ cursor: 'default' }} data-testid="reports-net">
+              <span className="k">Bilans (przychody − wydatki)</span>
+              <span className="v"><Money value={cur.income - cur.expense} currency={fx.baseCurrency} color="auto" sign="always" /></span>
+            </div>
             <div className="stat" style={{ cursor: 'default' }}>
               <span className="k">Średnio dziennie</span>
               <span className="v"><Money value={dailyAverage(total, range, today)} currency={fx.baseCurrency} /></span>

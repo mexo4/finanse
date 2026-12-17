@@ -59,6 +59,10 @@ export function ChangeItem({ c, showTitle = true }: { c: TxChange; showTitle?: b
         return TYPE_LABELS[value as Transaction['type']] ?? String(value)
       case 'tags':
         return (value as string[]).map((x) => `#${x}`).join(' ')
+      case 'splits':
+        return (value as { categoryId: string; amount: number }[])
+          .map((p) => `${categoryLabel(p.categoryId, categoriesById)} ${formatMoney(p.amount, (t && accountsById.get(t.accountId)?.currency) ?? settings.baseCurrency)}`)
+          .join(' + ')
       default:
         return String(value)
     }

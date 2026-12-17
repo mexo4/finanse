@@ -4,7 +4,8 @@ import {
   addDays, addMonths, addYears, diffDays, endOfMonth, monthName, monthShort, parseISO, rangeFor, startOfMonth, startOfWeek,
   startOfYear, endOfYear, weekdayMon0, type DateRange, type ISODate,
 } from './dates'
-import { normalizeText, rootCategoryId, txInBase, withDescendants, type FxSettings } from './finance'
+import { evalFormula, formulaEnv, FormulaError, parseFormula, type ReportIndicator } from './formula'
+import { normalizeText, partsInBase, rootCategoryId, txInCategories, withDescendants, type FxSettings } from './finance'
 
 export type ReportDef = Omit<SavedReport, 'id' | 'createdAt' | 'updatedAt' | 'deleted' | 'dirty' | 'sortOrder'>
 
@@ -28,6 +29,7 @@ export const DEFAULT_REPORT: ReportDef = {
   color: '#5f86f5',
   pinned: false,
   note: '',
+  indicators: [],
 }
 
 export const PERIOD_LABELS: Record<ReportPeriod['preset'], string> = {
@@ -140,6 +142,55 @@ export interface ReportResult {
   avgA: number
   isMoney: boolean
   timeBased: boolean
+  indicators: IndicatorResult[]
+}
+
+export interface IndicatorResult extends ReportIndicator {
+  a: number | null
+  b: number | null
+  error: string | null
+  /** Przebieg w czasie (przy grupowaniu po czasie) */
+  series: { key: string; label: string; a: number | null; b: number | null }[] | null
+}
+
+/** Zakres dat jednego „kubełka” czasu, przycięty do zakresu raportu. */
+export function bucketRange(group: ReportGroup, key: string, r: DateRange): DateRange {
+  let from: ISODate
+  let to: ISODate
+  if (group === 'day') from = to = key
+  else if (group === 'week') { from = key; to = addDays(key, 6) }
+  else if (group === 'month') { from = `${key}-01`; to = endOfMonth(from) }
+  else if (group === 'quarter') { from = `${key}-01`; to = addDays(addMonths(from, 3), -1) }
+  else if (group === 'year') { from = `${key}-01-01`; to = `${key}-12-31` }
+  else return r
+  return { from: from < r.from ? r.from : from, to: to > r.to ? r.to : to }
+}
+
+/** Oblicza własne wskaźniki raportu (formuły). Uwzględnia tylko filtr kont – reszta filtrów dotyczy wykresu. */
+export function computeIndicators(def: ReportDef, d: ReportData, rangeA: DateRange, rangeB: DateRange | null): IndicatorResult[] {
+  const list = def.indicators ?? []
+  if (!list.length) return []
+  const envA = formulaEnv(d, rangeA, def.accountIds)
+  const envB = rangeB ? formulaEnv(d, rangeB, def.accountIds) : null
+  const time = isTimeGroup(def.groupBy)
+  const bA = time ? timeBuckets(def.groupBy, rangeA).slice(0, 60) : []
+  const bB = time && rangeB ? timeBuckets(def.groupBy, rangeB).slice(0, 60) : []
+  const envsA = bA.map((b) => formulaEnv(d, bucketRange(def.groupBy, b.key, rangeA), def.accountIds))
+  const envsB = bB.map((b) => formulaEnv(d, bucketRange(def.groupBy, b.key, rangeB!), def.accountIds))
+  return list.map((ind) => {
+    try {
+      const ast = parseFormula(ind.expr, d.categories)
+      return {
+        ...ind,
+        a: evalFormula(ast, envA),
+        b: envB ? evalFormula(ast, envB) : null,
+        error: null,
+        series: time ? bA.map((b, i) => ({ key: b.key, label: b.label, a: evalFormula(ast, envsA[i]), b: envsB[i] ? evalFormula(ast, envsB[i]) : null })) : null,
+      }
+    } catch (e) {
+      return { ...ind, a: null, b: null, error: e instanceof FormulaError ? e.message : 'Nieprawidłowa formuła', series: null }
+    }
+  })
 }
 
 export interface ReportData {
@@ -206,7 +257,7 @@ export function reportFilter(def: Pick<ReportDef, 'accountIds' | 'categoryIds' |
     if (t.deleted === 1 || t.type === 'transfer') return false
     if (t.date < range.from || t.date > range.to) return false
     if (accSet && !accSet.has(t.accountId)) return false
-    if (catSet && (!t.categoryId || !catSet.has(t.categoryId))) return false
+    if (catSet && !txInCategories(t, catSet)) return false
     if (tagSet && !t.tags.some((x) => tagSet.has(x.toLowerCase()))) return false
     if (words.length) {
       const hay = normalizeText(`${t.title} ${t.note} ${t.tags.join(' ')}`)
@@ -228,6 +279,7 @@ function aggregate(def: ReportDef, d: ReportData, range: DateRange): Map<string,
   const byId = new Map(d.categories.map((c) => [c.id, c]))
   const accById = new Map(d.accounts.map((a) => [a.id, a]))
   const match = reportFilter(def, d, range)
+  const catSet = def.categoryIds.length ? withDescendants(def.categoryIds, d.categories) : null
   const out = new Map<string, Acc>()
   const catPath = (id: string) => {
     const c = byId.get(id)
@@ -243,17 +295,27 @@ function aggregate(def: ReportDef, d: ReportData, range: DateRange): Map<string,
   }
   for (const t of d.transactions) {
     if (!match(t)) continue
-    const base = txInBase(t, accById, d.fx)
-    if (base === null) continue
-    const value = def.metric === 'count' ? 1 : def.metric === 'net' ? (t.type === 'income' ? base : -base) : base
-
+    // Części operacji (podział na kategorie); przy filtrze kategorii liczą się tylko pasujące części.
+    const allParts = partsInBase(t, accById, d.fx)
+    if (allParts === null) continue
+    const parts = catSet ? allParts.filter((p) => p.categoryId && catSet.has(p.categoryId)) : allParts
+    if (!parts.length) continue
+    const signed = (v: number) => (def.metric === 'count' ? 1 : def.metric === 'net' ? (t.type === 'income' ? v : -v) : v)
     const g = def.groupBy
+    if (g === 'category' || g === 'rootCategory') {
+      for (const part of parts) {
+        if (g === 'category') {
+          add(part.categoryId ?? '__none', part.categoryId ? catPath(part.categoryId) : 'Bez kategorii', byId.get(part.categoryId ?? '')?.color ?? '#8a94a6', signed(part.value))
+        } else {
+          const id = part.categoryId ? rootCategoryId(part.categoryId, byId) : '__none'
+          add(id, part.categoryId ? (byId.get(id)?.name ?? 'Usunięta kategoria') : 'Bez kategorii', byId.get(id)?.color ?? '#8a94a6', signed(part.value))
+        }
+      }
+      continue
+    }
+    const value = signed(parts.reduce((s, p) => s + p.value, 0))
     if (isTimeGroup(g)) add(timeKey(g, t.date), '', '', value)
-    else if (g === 'category') add(t.categoryId ?? '__none', t.categoryId ? catPath(t.categoryId) : 'Bez kategorii', byId.get(t.categoryId ?? '')?.color ?? '#8a94a6', value)
-    else if (g === 'rootCategory') {
-      const id = t.categoryId ? rootCategoryId(t.categoryId, byId) : '__none'
-      add(id, t.categoryId ? (byId.get(id)?.name ?? 'Usunięta kategoria') : 'Bez kategorii', byId.get(id)?.color ?? '#8a94a6', value)
-    } else if (g === 'account') {
+    else if (g === 'account') {
       const a = accById.get(t.accountId)
       add(t.accountId, a?.name ?? 'Usunięte konto', a?.color ?? '#8a94a6', value)
     } else if (g === 'tag') {
@@ -342,8 +404,10 @@ export function computeReport(def: ReportDef, d: ReportData, today: ISODate): Re
     }
     return { sum, count }
   }
-  const tA = def.groupBy === 'tag' ? totalOf(aggregate({ ...def, groupBy: 'none' }, d, rangeA)) : totalOf(aggA)
-  const tB = aggB ? (def.groupBy === 'tag' ? totalOf(aggregate({ ...def, groupBy: 'none' }, d, rangeB!)) : totalOf(aggB)) : null
+  // (podobnie operacja podzielona na kategorie liczy się raz w liczbie operacji)
+  const multi = def.groupBy === 'tag' || def.groupBy === 'category' || def.groupBy === 'rootCategory'
+  const tA = multi ? totalOf(aggregate({ ...def, groupBy: 'none' }, d, rangeA)) : totalOf(aggA)
+  const tB = aggB ? (multi ? totalOf(aggregate({ ...def, groupBy: 'none' }, d, rangeB!)) : totalOf(aggB)) : null
   const fin = (t: { sum: number; count: number }) => (def.metric === 'avgExpense' ? (t.count ? Math.round(t.sum / t.count) : 0) : t.sum)
   const nonEmpty = rows.filter((r) => r.key !== '__rest').length || 1
   return {
@@ -353,5 +417,6 @@ export function computeReport(def: ReportDef, d: ReportData, today: ISODate): Re
     avgA: Math.round(fin(tA) / (timeBased ? Math.max(1, rows.length) : nonEmpty)),
     isMoney: def.metric !== 'count',
     timeBased,
+    indicators: computeIndicators(def, d, rangeA, rangeB),
   }
 }

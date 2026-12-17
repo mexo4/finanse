@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { ArrowRight, Sparkles, Zap } from 'lucide-react'
+import { ArrowRight, Plus, Sparkles, Split, X, Zap } from 'lucide-react'
 import type { Template, Transaction, TransactionType } from '../db/types'
 import { saveRecord, saveTransaction } from '../db/repo'
 import { useData } from '../state/data'
@@ -12,6 +12,12 @@ import {
 import { templateToInitial, transactionToTemplate } from '../lib/templates'
 import { CategoryPicker, categoryLabel } from './CategoryPicker'
 import { errorMessage, Field, Modal, Segmented, useToast } from './ui'
+
+interface SplitRow {
+  categoryId: string
+  amountText: string
+  note: string
+}
 
 export interface TxFormProps {
   /** Dane początkowe; z `id` = edycja */
@@ -58,6 +64,13 @@ export function TxForm({ initial, onClose, onSaved, copy }: TxFormProps) {
   const [showSuggest, setShowSuggest] = useState(false)
   const [saveAsTemplate, setSaveAsTemplate] = useState(false)
   const blurTimer = useRef<number | undefined>(undefined)
+  // Podział na kilka kategorii (np. zakupy: jedzenie + chemia)
+  const [splitOn, setSplitOn] = useState(!!(initial?.splits && initial.splits.length > 1))
+  const [parts, setParts] = useState<SplitRow[]>(() =>
+    initial?.splits && initial.splits.length > 1
+      ? initial.splits.map((p) => ({ categoryId: p.categoryId, amountText: minorToInput(p.amount, decimals), note: p.note }))
+      : [],
+  )
 
   // Gdy dane jeszcze się ładowały przy otwarciu formularza – uzupełnij domyślne konta.
   useEffect(() => {
@@ -77,8 +90,42 @@ export function TxForm({ initial, onClose, onSaved, copy }: TxFormProps) {
     return convertMinor(a, acc!.currency, toAcc!.currency, fx.rates, fx.baseCurrency)
   }, [crossCurrency, amountText, decimals, acc, toAcc, fx])
 
+  const splitCats = useMemo(
+    () =>
+      categories
+        .filter((c) => c.kind === type && (!c.archived || parts.some((p) => p.categoryId === c.id)))
+        .map((c) => ({ id: c.id, label: categoryLabel(c.id, categoriesById) }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'pl')),
+    [categories, type, parts, categoriesById],
+  )
+  const totalParsed = parseAmount(amountText, decimals)
+  const partsSum = parts.reduce((s, p) => s + (parseAmount(p.amountText, decimals) ?? 0), 0)
+  const remaining = totalParsed != null ? totalParsed - partsSum : null
+
+  function startSplit() {
+    const first = categoryId ?? splitCats[0]?.id ?? ''
+    const second = splitCats.find((c) => c.id !== first)?.id ?? ''
+    setParts([
+      { categoryId: first, amountText: totalParsed ? minorToInput(totalParsed, decimals) : '', note: '' },
+      { categoryId: second, amountText: '', note: '' },
+    ])
+    setSplitOn(true)
+  }
+  function updatePart(i: number, patch: Partial<SplitRow>) {
+    setParts((ps) => ps.map((p, j) => (j === i ? { ...p, ...patch } : p)))
+  }
+  /** Wpisuje w daną część brakującą resztę kwoty. */
+  function fillRest(i: number) {
+    if (totalParsed == null) return
+    const others = parts.reduce((s, p, j) => s + (j === i ? 0 : parseAmount(p.amountText, decimals) ?? 0), 0)
+    const rest = totalParsed - others
+    if (rest > 0) updatePart(i, { amountText: minorToInput(rest, decimals) })
+  }
+
   function changeType(t: TransactionType) {
     setType(t)
+    if (t === 'transfer') setSplitOn(false)
+    else if (t !== type) setParts((ps) => ps.map((p) => ({ ...p, categoryId: '' })))
     const cat = categoryId ? categories.find((c) => c.id === categoryId) : undefined
     if (cat && cat.kind !== t) {
       setCategoryId(null)
@@ -156,6 +203,22 @@ export function TxForm({ initial, onClose, onSaved, copy }: TxFormProps) {
       toAmount = toAmountText ? parseAmount(toAmountText, currencyDecimals(toAcc!.currency)) : suggestedToAmount
       if (toAmount == null || toAmount <= 0) return setError(`Podaj kwotę w walucie ${toAcc!.currency}.`)
     }
+    let splits: { categoryId: string; amount: number; note: string }[] | null = null
+    if (splitOn && type !== 'transfer') {
+      const rows = parts.filter((p) => p.categoryId || p.amountText.trim())
+      if (rows.length < 2) return setError('Podział wymaga co najmniej dwóch części.')
+      splits = []
+      for (const [i, p] of rows.entries()) {
+        const a = parseAmount(p.amountText, decimals)
+        if (!p.categoryId) return setError(`Wybierz kategorię w części ${i + 1}.`)
+        if (a == null || a <= 0) return setError(`Podaj kwotę w części ${i + 1}.`)
+        splits.push({ categoryId: p.categoryId, amount: a, note: p.note.trim().slice(0, 120) })
+      }
+      const sum = splits.reduce((s, p) => s + p.amount, 0)
+      if (sum !== amount) {
+        return setError(`Suma części (${formatMoney(sum, acc?.currency ?? fx.baseCurrency)}) musi równać się kwocie operacji (${formatMoney(amount, acc?.currency ?? fx.baseCurrency)}).`)
+      }
+    }
     const tags = [
       ...new Set([
         ...tagsText
@@ -174,7 +237,8 @@ export function TxForm({ initial, onClose, onSaved, copy }: TxFormProps) {
         accountId,
         toAccountId: type === 'transfer' ? toAccountId : null,
         toAmount,
-        categoryId: type === 'transfer' ? null : categoryId,
+        categoryId: type === 'transfer' ? null : splits ? splits[0].categoryId : categoryId,
+        splits,
         date,
         time: time || null,
         title: title.trim(),
@@ -195,6 +259,8 @@ export function TxForm({ initial, onClose, onSaved, copy }: TxFormProps) {
         setNote('')
         setTagsText('')
         setSaveAsTemplate(false)
+        setSplitOn(false)
+        setParts([])
       } else {
         toast(isEdit ? 'Zapisano zmiany' : 'Dodano operację')
         onClose()
@@ -296,6 +362,86 @@ export function TxForm({ initial, onClose, onSaved, copy }: TxFormProps) {
           </div>
         ) : (
           <>
+            {splitOn ? (
+              <div className="split-editor stack-sm" data-testid="split-editor">
+                <div className="row between">
+                  <strong className="small">Podział na kategorie</strong>
+                  <button type="button" className="btn sm ghost" onClick={() => setSplitOn(false)} data-testid="split-off">
+                    <X size={14} /> Bez podziału
+                  </button>
+                </div>
+                {parts.map((p, i) => (
+                  <div key={i} className="split-row" data-testid="split-row">
+                    <select
+                      className="input"
+                      value={p.categoryId}
+                      onChange={(e) => updatePart(i, { categoryId: e.target.value })}
+                      aria-label={`Kategoria części ${i + 1}`}
+                      data-testid="split-cat"
+                    >
+                      <option value="">— kategoria —</option>
+                      {splitCats.map((c) => (
+                        <option key={c.id} value={c.id}>{c.label}</option>
+                      ))}
+                    </select>
+                    <input
+                      className="input split-amount"
+                      inputMode="decimal"
+                      placeholder="0,00"
+                      value={p.amountText}
+                      onChange={(e) => updatePart(i, { amountText: e.target.value.replace(/[^\d.,\s]/g, '') })}
+                      aria-label={`Kwota części ${i + 1}`}
+                      data-testid="split-amount"
+                    />
+                    <input
+                      className="input split-note"
+                      placeholder="notatka (opcjonalnie)"
+                      maxLength={120}
+                      value={p.note}
+                      onChange={(e) => updatePart(i, { note: e.target.value })}
+                      aria-label={`Notatka części ${i + 1}`}
+                    />
+                    <div className="row split-actions">
+                      {remaining != null && remaining !== 0 && (
+                        <button type="button" className="btn sm ghost" onClick={() => fillRest(i)} title="Wpisz tu resztę kwoty">
+                          Reszta
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={`Usuń część ${i + 1}`}
+                        disabled={parts.length <= 2}
+                        onClick={() => setParts((ps) => ps.filter((_, j) => j !== i))}
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                <div className="row between">
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={parts.length >= 30}
+                    onClick={() => setParts((ps) => [...ps, { categoryId: '', amountText: '', note: '' }])}
+                    data-testid="split-add"
+                  >
+                    <Plus size={14} /> Dodaj część
+                  </button>
+                  {remaining != null && (
+                    <span className={`small ${remaining === 0 ? 'pos' : 'neg'}`} data-testid="split-remaining">
+                      {remaining === 0
+                        ? 'Suma się zgadza ✓'
+                        : remaining > 0
+                          ? `Do rozdzielenia: ${formatMoney(remaining, acc?.currency ?? fx.baseCurrency)}`
+                          : `Za dużo o ${formatMoney(-remaining, acc?.currency ?? fx.baseCurrency)}`}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <>
             <CategoryPicker
               kind={type}
               value={categoryId}
@@ -310,6 +456,11 @@ export function TxForm({ initial, onClose, onSaved, copy }: TxFormProps) {
               <div className="tiny muted row" style={{ gap: 6 }} data-testid="auto-category">
                 <Sparkles size={13} className="accent" /> Kategoria „{categoryLabel(categoryId, categoriesById)}” dobrana automatycznie – {autoInfo.label}.
               </div>
+            )}
+            <button type="button" className="btn sm ghost split-toggle" onClick={startSplit} data-testid="split-on">
+              <Split size={14} /> Podziel na kilka kategorii
+            </button>
+              </>
             )}
             <Field label="Konto">
               <select className="input" value={accountId} onChange={(e) => setAccountId(e.target.value)} data-testid="tx-account">

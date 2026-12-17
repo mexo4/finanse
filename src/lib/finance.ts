@@ -125,6 +125,50 @@ export function normalizeText(s: string): string {
     .replace(/ł/g, 'l')
 }
 
+/** Część operacji przypisana do jednej kategorii (kwota w walucie konta). */
+export interface TxPart {
+  categoryId: string | null
+  amount: number
+}
+
+/** Operacja podzielona na kategorie (co najmniej 2 części). */
+export function isSplit(t: Pick<Transaction, 'type' | 'splits'>): boolean {
+  return t.type !== 'transfer' && !!t.splits && t.splits.length > 1
+}
+
+/** Części operacji: podział albo cała kwota w jednej kategorii. */
+export function txParts(t: Pick<Transaction, 'type' | 'splits' | 'categoryId' | 'amount'>): TxPart[] {
+  if (isSplit(t)) return t.splits!.map((p) => ({ categoryId: p.categoryId, amount: p.amount }))
+  return [{ categoryId: t.categoryId, amount: t.amount }]
+}
+
+/** Części w walucie bazowej – proporcjonalnie, ostatnia część wyrównuje zaokrąglenie. null = brak kursu. */
+export function partsInBase(t: Transaction, accounts: Map<string, Account>, fx: FxSettings): { categoryId: string | null; value: number }[] | null {
+  const base = txInBase(t, accounts, fx)
+  if (base === null) return null
+  const parts = txParts(t)
+  if (parts.length === 1) return [{ categoryId: parts[0].categoryId, value: base }]
+  let used = 0
+  return parts.map((p, i) => {
+    const v = i === parts.length - 1 ? base - used : Math.round((base * p.amount) / (t.amount || 1))
+    used += v
+    return { categoryId: p.categoryId, value: v }
+  })
+}
+
+/** Czy któraś część operacji należy do zbioru kategorii. */
+export function txInCategories(t: Transaction, set: Set<string>): boolean {
+  if (isSplit(t)) return t.splits!.some((p) => set.has(p.categoryId))
+  return !!t.categoryId && set.has(t.categoryId)
+}
+
+/** Kwota operacji przypadająca na zbiór kategorii (w walucie bazowej). */
+export function valueInCategories(t: Transaction, set: Set<string>, accounts: Map<string, Account>, fx: FxSettings): number | null {
+  const parts = partsInBase(t, accounts, fx)
+  if (parts === null) return null
+  return parts.reduce((s, p) => s + (p.categoryId && set.has(p.categoryId) ? p.value : 0), 0)
+}
+
 export function filterTransactions(
   txs: Transaction[],
   filter: TxFilter,
@@ -140,14 +184,14 @@ export function filterTransactions(
     if (t.deleted === 1) return false
     if (filter.range && !inRange(t.date, filter.range)) return false
     if (accs && !accs.has(t.accountId) && !(t.toAccountId && accs.has(t.toAccountId))) return false
-    if (cats && !(t.categoryId && cats.has(t.categoryId))) return false
+    if (cats && !txInCategories(t, cats)) return false
     if (types && !types.has(t.type)) return false
     if (filter.tag && !t.tags.includes(filter.tag)) return false
     if (filter.minAmount != null && t.amount < filter.minAmount) return false
     if (filter.maxAmount != null && t.amount > filter.maxAmount) return false
     if (q) {
       const hay = normalizeText(
-        [t.title, t.note, t.tags.join(' '), catName.get(t.categoryId ?? '') ?? '', accName.get(t.accountId) ?? ''].join(' '),
+        [t.title, t.note, t.tags.join(' '), catName.get(t.categoryId ?? '') ?? '', ...(t.splits ?? []).map((p) => `${catName.get(p.categoryId) ?? ''} ${p.note}`), accName.get(t.accountId) ?? ''].join(' '),
       )
       const amountText = (t.amount / 100).toFixed(2)
       if (!hay.includes(q) && !amountText.includes(q.replace(',', '.'))) return false
@@ -290,26 +334,31 @@ export function byCategory(
     if (t.deleted === 1 || t.type !== kind) continue
     if (!inRange(t.date, range)) continue
     if (accSet && !accSet.has(t.accountId)) continue
-    const raw = t.categoryId ?? '__none'
-    if (scope && !scope.has(raw)) continue
-    let key = raw
-    if (opts.parentId) {
-      // bezpośrednie dzieci rodzica; transakcje przypisane wprost do rodzica osobno
-      if (raw !== opts.parentId) {
-        let cur = byId.get(raw)
-        while (cur && cur.parentId && cur.parentId !== opts.parentId) cur = byId.get(cur.parentId)
-        key = cur?.id ?? raw
+    const parts = partsInBase(t, accounts, ctx.fx)
+    if (parts === null) continue
+    // Operacja podzielona trafia do kilku kategorii; w jednej kategorii liczona raz.
+    const seen = new Set<string>()
+    for (const part of parts) {
+      const raw = part.categoryId ?? '__none'
+      if (scope && !scope.has(raw)) continue
+      let key = raw
+      if (opts.parentId) {
+        // bezpośrednie dzieci rodzica; transakcje przypisane wprost do rodzica osobno
+        if (raw !== opts.parentId) {
+          let cur = byId.get(raw)
+          while (cur && cur.parentId && cur.parentId !== opts.parentId) cur = byId.get(cur.parentId)
+          key = cur?.id ?? raw
+        }
+      } else if (opts.rollUp !== false && raw !== '__none') {
+        key = rootCategoryId(raw, byId)
       }
-    } else if (opts.rollUp !== false && raw !== '__none') {
-      key = rootCategoryId(raw, byId)
+      const s = sums.get(key) ?? { amount: 0, count: 0 }
+      s.amount += part.value
+      if (!seen.has(key)) s.count++
+      seen.add(key)
+      sums.set(key, s)
+      total += part.value
     }
-    const v = txInBase(t, accounts, ctx.fx)
-    if (v === null) continue
-    const s = sums.get(key) ?? { amount: 0, count: 0 }
-    s.amount += v
-    s.count++
-    sums.set(key, s)
-    total += v
   }
   const slices: CategorySlice[] = []
   for (const [id, s] of sums) {
@@ -394,10 +443,10 @@ export function timeSeries(
     if (t.deleted === 1 || t.type === 'transfer') continue
     if (!inRange(t.date, range)) continue
     if (accSet && !accSet.has(t.accountId)) continue
-    if (catSet && !(t.categoryId && catSet.has(t.categoryId))) continue
+    if (catSet && !txInCategories(t, catSet)) continue
     const p = points.get(bucketKey(t.date, bucket))
     if (!p) continue
-    const v = txInBase(t, accounts, ctx.fx)
+    const v = catSet ? valueInCategories(t, catSet, accounts, ctx.fx) : txInBase(t, accounts, ctx.fx)
     if (v === null) continue
     if (t.type === 'income') p.income += v
     else p.expense += v

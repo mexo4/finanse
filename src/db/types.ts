@@ -7,10 +7,10 @@ import type { DateFormat, ISODate } from '../lib/dates'
 
 export type EntityName =
   | 'accounts' | 'categories' | 'transactions' | 'recurring' | 'budgets' | 'settings' | 'templates' | 'rules'
-  | 'goals' | 'debts' | 'reports' | 'history' | 'words'
+  | 'goals' | 'debts' | 'reports' | 'history' | 'words' | 'notes' | 'scenarios'
 
 export const ENTITY_NAMES: EntityName[] = [
-  'accounts', 'categories', 'transactions', 'recurring', 'budgets', 'settings', 'templates', 'rules', 'goals', 'debts', 'reports', 'history', 'words',
+  'accounts', 'categories', 'transactions', 'recurring', 'budgets', 'settings', 'templates', 'rules', 'goals', 'debts', 'reports', 'history', 'words', 'notes', 'scenarios',
 ]
 
 export interface BaseRecord {
@@ -74,6 +74,18 @@ export interface Transaction extends BaseRecord {
   tags: string[]
   /** Identyfikator płatności cyklicznej, z której powstała transakcja */
   recurringId: string | null
+  /**
+   * Podział jednej operacji na kilka kategorii (np. zakupy: jedzenie + chemia).
+   * Co najmniej 2 części, suma = amount; `categoryId` = kategoria pierwszej części.
+   */
+  splits?: TxSplit[] | null
+}
+
+export interface TxSplit {
+  categoryId: string
+  /** Kwota części w walucie konta */
+  amount: number
+  note: string
 }
 
 export type Frequency = 'daily' | 'weekly' | 'monthly' | 'yearly'
@@ -228,6 +240,8 @@ export interface EntityMap {
   reports: SavedReport
   history: TxChange
   words: QuickWord
+  notes: DayNote
+  scenarios: Scenario
 }
 
 export type AnyRecord = EntityMap[EntityName]
@@ -323,6 +337,8 @@ export interface SavedReport extends BaseRecord {
   /** Pokazuj na pulpicie */
   pinned: boolean
   note: string
+  /** Własne wskaźniki (formuły), np. „jedzenie ÷ przychody” */
+  indicators?: { name: string; expr: string; format: 'percent' | 'money' | 'number' }[]
   sortOrder: number
 }
 
@@ -360,4 +376,39 @@ export interface QuickWord extends BaseRecord {
   amount: number | null
   tags: string[]
   enabled: boolean
+}
+
+/* ---------- Notatki i plany przypięte do dni kalendarza ---------- */
+
+export type NoteRepeat = 'none' | 'monthly' | 'yearly'
+
+/** Np. „urodziny mamy — prezent 200 zł”. Kwota (opcjonalna) w walucie głównej, w jednostkach minimalnych. */
+export interface DayNote extends BaseRecord {
+  date: ISODate
+  title: string
+  note: string
+  amount: number | null
+  kind: 'expense' | 'income'
+  repeat: NoteRepeat
+  color: string
+  /** Daty wystąpień oznaczonych jako zrobione */
+  doneDates: ISODate[]
+  /** Wliczaj kwotę do prognozy salda */
+  inForecast: boolean
+}
+
+/* ---------- Scenariusze „co jeśli” w prognozie ---------- */
+
+export type ScenarioRepeat = 'once' | 'weekly' | 'monthly' | 'yearly'
+
+export interface Scenario extends BaseRecord {
+  name: string
+  type: 'expense' | 'income'
+  /** Kwota w walucie głównej (jednostki minimalne) */
+  amount: number
+  date: ISODate
+  repeat: ScenarioRepeat
+  until: ISODate | null
+  enabled: boolean
+  sortOrder: number
 }

@@ -7,7 +7,7 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db'
 import { defaultSettings } from '../db/seed'
-import type { Account, Budget, Category, Debt, Goal, Recurring, Rule, Settings, Template, Transaction, SavedReport, QuickWord } from '../db/types'
+import type { Account, Budget, Category, Debt, Goal, Recurring, Rule, Settings, Template, Transaction, SavedReport, QuickWord, DayNote, Scenario } from '../db/types'
 import { SETTINGS_ID } from '../db/types'
 import { balancesMap, type FxSettings } from '../lib/finance'
 
@@ -25,6 +25,8 @@ export interface AppData {
   debts: Debt[]
   reports: SavedReport[]
   words: QuickWord[]
+  notes: DayNote[]
+  scenarios: Scenario[]
   settings: Settings
   fx: FxSettings
   balances: Map<string, number>
@@ -40,7 +42,7 @@ const Ctx = createContext<AppData | null>(null)
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const raw = useLiveQuery(async () => {
-    const [accounts, categories, transactions, recurring, budgets, settings, templates, rules, goals, debts, reports, words] = await Promise.all([
+    const [accounts, categories, transactions, recurring, budgets, settings, templates, rules, goals, debts, reports, words, notes, scenarios] = await Promise.all([
       db.accounts.toArray(),
       db.categories.toArray(),
       db.transactions.toArray(),
@@ -53,6 +55,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       db.debts.toArray(),
       db.reports.toArray(),
       db.words.toArray(),
+      db.notes.toArray(),
+      db.scenarios.toArray(),
     ])
     return {
       accounts: accounts.filter(alive).sort(bySort),
@@ -66,6 +70,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       debts: debts.filter(alive).sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') || a.person.localeCompare(b.person, 'pl')),
       reports: reports.filter(alive).sort(bySort),
       words: words.filter(alive).sort((a, b) => a.word.localeCompare(b.word, 'pl')),
+      notes: notes.filter(alive).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt),
+      scenarios: scenarios.filter(alive).sort(bySort),
       settings: settings && settings.deleted !== 1 ? settings : defaultSettings(),
     }
   }, [])
@@ -83,6 +89,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       debts: [],
       reports: [],
       words: [],
+      notes: [],
+      scenarios: [],
       settings: defaultSettings(),
     }
     return {
